@@ -14,10 +14,10 @@
      ========================================================= */
   A.Advisor = function ({ E, f, setF, sub, setSub, focus, setFocus, approvals, studies, go, P }) {
     const cat = E.D.catById[f.cat], m = E.model[f.cat];
-    const SUB = [['diagnostico', 'Diagnóstico'], ['modelo', 'Calidad del modelo'], ['aprobacion', 'Bandeja de aprobación']];
+    const SUB = [['diagnostico', 'Diagnóstico'], ['modelo', 'Modelo por atributos'], ['aprobacion', 'Bandeja de aprobación']];
     const pend = approvals.filter((a) => a.status === 'pendiente').length;
     return html`<div className="page">
-      <header className="ph"><div><div className="eyebrow">Pricing Advisor</div><h1>${sub === 'modelo' ? '¿Cuánto confiar en el precio estimado?' : sub === 'aprobacion' ? '¿Qué cambios esperan aprobación?' : '¿Qué precios conviene revisar y por qué?'}</h1><p>Valoración por atributos frente a comparables de tus competidores. Ninguna recomendación se aplica sin aprobación humana.</p></div></header>
+      <header className="ph"><div><div className="eyebrow">Pricing Advisor</div><h1>${sub === 'modelo' ? '¿Qué atributos cobran prima en el mercado?' : sub === 'aprobacion' ? '¿Qué cambios esperan aprobación?' : '¿Qué precios conviene revisar y por qué?'}</h1><p>Tu precio frente a la banda de mercado de comparables homologados. Ninguna recomendación se aplica sin aprobación humana.</p></div></header>
       <nav className="tabs">${SUB.map(([k, l]) => html`<button key=${k} type="button" className=${sub === k ? 'on' : ''} onClick=${() => setSub(k)}>${l}${k === 'aprobacion' && pend ? html`<span className="cnt">${pend}</span>` : null}</button>`)}</nav>
       ${sub !== 'aprobacion' ? html`<${A.FilterBar} E=${E} f=${f} setF=${setF} showPrice=${false} />` : null}
       ${sub === 'modelo' ? html`<${ModelView} E=${E} cat=${cat} m=${m} go=${go} P=${P} />` : sub === 'aprobacion' ? html`<${Approvals} E=${E} approvals=${approvals} P=${P} />` : html`<${Diagnosis} E=${E} f=${f} cat=${cat} m=${m} focus=${focus} setFocus=${setFocus} approvals=${approvals} studies=${studies} go=${go} P=${P} />`}
@@ -28,24 +28,24 @@
     const [pos, setPos] = useState(f.pos || 'all');
     useEffect(() => { if (f.pos) setPos(f.pos); }, [f.pos]);
     const all = E.diag[f.cat].filter((d) => (f.mat === 'all' || d.p.mat === f.mat) && (f.typ === 'all' || d.p.typ === f.typ));
-    const grp = (d) => (m.ok ? d.pos : d.side);
+    const grp = (d) => d.pos;
     const rows = all.filter((d) => pos === 'all' || grp(d) === pos).sort((a, b) => b.priority - a.priority || (a.gap || 0) - (b.gap || 0));
     const sel = all.find((d) => d.p.id === focus) || rows[0];
     const cnt = (k) => all.filter((d) => grp(d) === k).length;
     const hasSt = all.some((d) => d.p.st != null);
     return html`<div>
-      ${!m.ok ? html`<${Note} tone="warn"><b>Sin banda calculada en ${cat.name}.</b> ${A.modelReason(m)} Las sugerencias usan la posición frente a la mediana de comparables homologados. <button className="linkbtn" type="button" onClick=${() => go('advisor', { sub: 'modelo' })}>Ver qué falta</button><//>` : null}
-      <div className="sumrow">${[['all', 'Todos', all.length], ['below', m.ok ? 'Por debajo' : 'Bajo P25 de comparables', cnt('below')], ['above', m.ok ? 'Por encima' : 'Sobre P75 de comparables', cnt('above')], ['in', m.ok ? 'En banda' : 'Dentro de P25–P75', cnt('in')], ['na', m.ok ? 'Sin estimación' : 'Menos de 3 comparables', cnt('na')]].map(([k, l, n]) => html`<button key=${k} type="button" className=${'sumc ' + (pos === k ? 'on' : '')} onClick=${() => setPos(k)}><b>${n}</b><span>${l}</span></button>`)}</div>
+      ${!m.ok ? html`<${Note} tone="info"><b>Modelo por atributos no disponible en ${cat.name}.</b> ${A.modelReason(m)} No afecta las bandas: salen de los comparables homologados; el modelo solo sería una segunda opinión. <button className="linkbtn" type="button" onClick=${() => go('advisor', { sub: 'modelo' })}>Ver qué falta</button><//>` : null}
+      <div className="sumrow">${[['all', 'Todos', all.length], ['below', 'Por debajo de su banda', cnt('below')], ['above', 'Por encima de su banda', cnt('above')], ['in', 'Dentro de su banda', cnt('in')], ['na', 'Sin banda (menos de ' + TP.MIN_BAND + ' comparables)', cnt('na')]].map(([k, l, n]) => html`<button key=${k} type="button" className=${'sumc ' + (pos === k ? 'on' : '')} onClick=${() => setPos(k)}><b>${n}</b><span>${l}</span></button>`)}</div>
       ${all.length ? html`<div className="advgrid">
-        <section className="panel" data-tour="advisor-list"><div className="tw"><table className="tbl"><thead><tr><th>Producto</th><th className="num">Actual</th><th className="num">${m.ok ? 'Estimado' : 'Mediana comp.'}</th><th className="num">Comp.</th><th className="num">Brecha</th><th>Sugerencia</th>${hasSt ? html`<th className="num">Rotación</th>` : null}</tr></thead><tbody>
+        <section className="panel" data-tour="advisor-list"><div className="tw"><table className="tbl"><thead><tr><th>Producto</th><th className="num">Actual</th><th className="num">Mediana comp.</th><th className="num">Comp.</th><th className="num">Brecha</th><th>Sugerencia</th>${hasSt ? html`<th className="num">Rotación</th>` : null}</tr></thead><tbody>
           ${rows.map((d) => html`<tr key=${d.p.id} className=${'click ' + (sel && sel.p.id === d.p.id ? 'sel' : '')} tabIndex="0" onClick=${() => setFocus(d.p.id)} onKeyDown=${(e) => e.key === 'Enter' && setFocus(d.p.id)}>
             <td><div className="pcell"><${Thumb} p=${d.p} size=${32} /><div><b>${d.p.name}</b><small>${d.p.typ} · ${d.p.mat}</small></div></div></td>
             <td className="num">${TP.fmt(d.p.list, E.mk)}</td><td className="num">${isFinite(d.refPrice) ? TP.fmt(d.refPrice, E.mk) : '—'}</td><td className="num">${d.nComps}</td>
-            <td className=${'num ' + (d.refGap < 0 ? 't-up' : d.refGap > 0 ? 't-down' : '')}>${isFinite(d.refGap) ? TP.pct(d.refGap) + (d.ref === 'mediana' ? '*' : '') : '—'}</td>
+            <td className=${'num ' + (d.refGap < 0 ? 't-up' : d.refGap > 0 ? 't-down' : '')}>${isFinite(d.refGap) ? TP.pct(d.refGap) : '—'}</td>
             <td><${Badge} tone=${d.action === 'up' ? 'up' : d.action === 'down' ? 'down' : 'neutral'}>${A.ACTION[d.action]}<//></td>
             ${hasSt ? html`<td className="num">${d.p.st != null ? Math.round(d.p.st * 100) + ' %' : '—'}</td>` : null}
           </tr>`)}
-        </tbody></table></div>${rows.length ? null : html`<${Empty} title="Ningún producto en este grupo" />`}<p className="foot">* Brecha frente a la mediana de los comparables que lista la ficha (mismo conteo y misma mediana en todas las pantallas).</p></section>
+        </tbody></table></div>${rows.length ? null : html`<${Empty} title="Ningún producto en este grupo" />`}<p className="foot">Banda de mercado = rango P25–P75 del precio regular de los comparables homologados (mínimo ${TP.MIN_BAND}). Brecha = precio actual ÷ mediana de comparables − 1. Mismas cifras en la ficha, el Overview y el Copiloto.</p></section>
         ${sel ? html`<${Detail} key=${sel.p.id} E=${E} cat=${cat} m=${m} d=${sel} approvals=${approvals} studies=${studies} go=${go} P=${P} />` : null}
       </div>` : html`<${Empty} title="No hay productos tuyos clasificados en esta categoría" action=${html`<button type="button" className="btn primary" onClick=${() => go('data', { sub: 'clasificacion' })}>Clasificar productos</button>`} />`}</div>`;
   }
@@ -70,11 +70,11 @@
     const study = studies.find((s) => s.cat === cat.id && s.result && s.result.range);
     const brandsC = [...new Set(d.comps.map((c) => A.brandName(E, c.q.brand)))];
     let text;
-    if (d.action === 'up') text = `Este producto presenta materiales y características similares a ${d.comps.length} referencias comparables${brandsC.length ? ' de ' + brandsC.slice(0, 3).join(', ') : ''}. Su precio publicado está ${TP.pct(Math.abs(d.refGap), 0, false)} por debajo de ${d.ref === 'mediana' ? 'la mediana de ese grupo (' + TP.fmt(d.compMedian, mk) + ')' : 'su precio estimado'}${d.pos === 'below' ? ' y por debajo de la banda P10–P90 del modelo de atributos' : ''}. Recomendamos evaluar un escenario de incremento, sujeto a validación de demanda y rentabilidad.`;
-    else if (d.action === 'down') text = `El precio publicado está ${TP.pct(d.refGap, 0, false)} por encima de ${d.ref === 'mediana' ? 'la mediana de sus ' + d.nComps + ' comparables (' + TP.fmt(d.compMedian, mk) + ')' : 'lo que el mercado cobra por atributos similares'}${d.pos === 'above' ? ' y fuera de la banda P10–P90' : ''}. Antes de bajarlo, revisa si hay atributos que el modelo no captura (marca, exclusividad, servicio) y si la rotación confirma una barrera de precio.`;
-    else if (d.evidence === 'insuficiente') text = `No hay suficientes productos comparables para opinar sobre este precio: se necesitan al menos 3 comparables homologados${d.nComps ? ' y solo hay ' + d.nComps : ''}. No se recomienda moverlo con esta información.`;
-    else text = `El precio está dentro de la banda que el mercado cobra por productos con atributos similares${d.comps.length ? ' y cerca de la mediana de sus ' + d.comps.length + ' comparables' : ''}. No hay evidencia para moverlo.`;
-    if (d.evidence === 'mixta') text += ' Atención: el modelo y los comparables directos no coinciden del todo; la evidencia es mixta.';
+    if (d.action === 'up') text = `Su precio está ${TP.pct(Math.abs(d.refGap), 0, false)} por debajo de la mediana de sus ${d.nComps} comparables homologados${brandsC.length ? ' de ' + brandsC.slice(0, 3).join(', ') : ''} (${TP.fmt(d.compMedian, mk)}) y por debajo de su banda de mercado (P25–P75: ${TP.fmt(d.lo, mk)} a ${TP.fmt(d.hi, mk)}). Recomendamos evaluar un escenario de incremento, sujeto a validación de demanda y rentabilidad.`;
+    else if (d.action === 'down') text = `Su precio está ${TP.pct(d.refGap, 0, false)} por encima de la mediana de sus ${d.nComps} comparables homologados (${TP.fmt(d.compMedian, mk)}) y por encima de su banda de mercado (P25–P75: ${TP.fmt(d.lo, mk)} a ${TP.fmt(d.hi, mk)}). Antes de bajarlo, revisa si hay atributos que los comparables no reflejan (marca, exclusividad, servicio) y si la rotación confirma una barrera de precio.`;
+    else if (d.evidence === 'insuficiente') text = `Sin banda de mercado: este producto ${d.bandWhy}. ${isFinite(d.gapComp) ? 'Como referencia, su precio está ' + TP.pct(d.gapComp) + ' frente a la mediana de esos comparables, pero con tan pocos no se recomienda moverlo.' : 'No se recomienda moverlo con esta información.'}`;
+    else text = `El precio está dentro de su banda de mercado (P25–P75 de sus ${d.nComps} comparables: ${TP.fmt(d.lo, mk)} a ${TP.fmt(d.hi, mk)}). No hay evidencia para moverlo.`;
+    if (d.evidence === 'mixta') text += ' Atención: el modelo por atributos no coincide con los comparables; la evidencia es mixta.';
     let dx = null;
     if (p.st != null) {
       const lowSt = p.st < 0.45, hiSt = p.st > 0.72;
@@ -85,12 +85,13 @@
     }
     // Ficha de decisión: qué, de cuánto a cuánto, por qué, con qué evidencia, qué confianza, qué impacto y qué falta.
     const proposed = d.action !== 'keep' && d.scenario && d.scenario !== p.list ? d.scenario : null;
-    const evid = d.est ? 'Modelo de precio por atributos con ' + m.n + ' productos de la competencia (R² de validación ' + m.r2cv.toFixed(2) + '); rango esperado ' + TP.fmt(d.lo, mk) + ' a ' + TP.fmt(d.hi, mk) + '.' + (d.nComps ? ' ' + d.nComps + ' comparables, mediana ' + TP.fmt(d.compMedian, mk) + '.' : '')
-      : d.nComps ? d.nComps + ' comparables homologados, mediana ' + TP.fmt(d.compMedian, mk) + (d.compRange ? ', rango central P25–P75 ' + TP.fmt(d.compRange[0], mk) + ' a ' + TP.fmt(d.compRange[1], mk) : '') + '. Sin banda del modelo: ' + A.modelReason(m) : 'No hay comparables homologados para opinar sobre este precio.';
-    const lower = (c) => ({ Alta: 'Media', Media: 'Baja', Baja: 'Baja' }[c] || c);
-    const conf = d.evidence === 'insuficiente' ? ['Sin evidencia suficiente', 'neutral', 'no se recomienda moverlo']
-      : d.est ? [d.evidence === 'mixta' ? lower(m.reliability) : m.reliability, m.reliability === 'Alta' && d.evidence !== 'mixta' ? 'ok' : 'warn', d.evidence === 'mixta' ? 'modelo y comparables no coinciden del todo' : 'modelo y comparables coinciden']
-      : [d.nComps >= 5 ? 'Media' : 'Baja', 'warn', 'solo mediana de comparables'];
+    const evid = d.nComps ? d.nComps + ' comparables homologados (precio regular), mediana ' + TP.fmt(d.compMedian, mk) + (d.compRange ? ', banda de mercado P25–P75 ' + TP.fmt(d.lo, mk) + ' a ' + TP.fmt(d.hi, mk) + '.' : '. Sin banda: ' + d.bandWhy + '.') + (d.model ? ' Segunda opinión del modelo por atributos (R² de validación ' + m.r2cv.toFixed(2) + '): estimado ' + TP.fmt(d.model.est, mk) + ', ' + (d.evidence === 'mixta' ? 'no coincide con los comparables.' : 'coincide con los comparables.') : '')
+      : 'Ningún producto de la competencia pasó la homologación para este producto.';
+    // confianza: cuántos comparables sostienen la banda y si el modelo (cuando existe) coincide
+    const conf = d.evidence === 'insuficiente' ? ['Sin evidencia suficiente', 'neutral', 'menos de ' + TP.MIN_BAND + ' comparables']
+      : d.evidence === 'mixta' ? ['Baja', 'warn', 'el modelo no coincide con los comparables']
+      : d.nComps >= 8 ? [d.model ? 'Alta' : 'Media', d.model ? 'ok' : 'warn', d.nComps + ' comparables' + (d.model ? ' y el modelo coincide' : '')]
+      : ['Media', 'warn', d.nComps + ' comparables'];
     const missing = [!hasCost ? 'Costo del producto: sin él no se calcula margen ni precio mínimo rentable.' : null, p.st == null ? 'Ventas o rotación: sin ellas no se estima el efecto en volumen.' : null, p.imputed ? p.imputed + ' atributo(s) sin evidencia en la ficha (se usó la mediana de la categoría).' : null, d.comps.some((c) => c.q.conf === 'baja') ? d.comps.filter((c) => c.q.conf === 'baja').length + ' comparable(s) con clasificación de confianza baja.' : null].filter(Boolean);
     const [sendErr, setSendErr] = useState('');
     const send = async () => { setSendErr(''); try { await A.propose({ pid: p.id, sku: p.sku || null, cat: cat.id, name: p.name, from: p.list, to: rp, kind: 'Precio base', note: note.trim() }); setNote(''); setSent(true); } catch (e) { setSendErr(L.errText(e)); } };
@@ -105,12 +106,12 @@
       <dl className="decision" aria-label="Ficha de decisión" data-tour="decision">
         <div><dt>Precio actual <${TP.guide.Help} k="a_current" /></dt><dd className="big">${TP.fmt(p.list, mk)}</dd></div>
         <div><dt>Precio propuesto <${TP.guide.Help} k="a_proposed" /> ${proposed ? html`<span className="kind">escenario</span>` : null}</dt><dd className="big">${proposed ? TP.fmt(proposed, mk) + ' (' + TP.pct(proposed / p.list - 1, 1) + ')' : html`<span className="muted">${d.evidence === 'insuficiente' ? 'Sin recomendación' : 'Mantener'}</span>`}</dd></div>
-        <div className="wide"><dt>Evidencia <${TP.guide.Help} k="a_evidence" /> ${d.est ? html`<span className="kind">estimación estadística</span>` : null}</dt><dd>${evid}</dd></div>
+        <div className="wide"><dt>Evidencia <${TP.guide.Help} k="a_evidence" /> <span className="kind">comparables</span></dt><dd>${evid}</dd></div>
         <div><dt>Confianza <${TP.guide.Help} k="a_conf" /></dt><dd><${Badge} tone=${conf[1]}>${conf[0]}<//> <span className="sm muted">${conf[2]}</span></dd></div>
         <div><dt>Impacto estimado <${TP.guide.Help} k="a_impact" /></dt><dd className="sm">${hasCost && proposed ? html`<span className="kind">cálculo</span> margen unitario ${TP.pct(marg(p.list), 1, false)} → ${TP.pct(marg(proposed), 1, false)}. ` : ''}${'Volumen y ventas: no estimados (requieren ventas históricas o un experimento en Revenue Learning).'}</dd></div>
         ${missing.length ? html`<div className="wide"><dt>Datos que faltan <${TP.guide.Help} k="a_missing" /></dt><dd><ul className="missing">${missing.map((x, i) => html`<li key=${i}>${x}</li>`)}</ul></dd></div>` : null}
       </dl>
-      <div data-tour="strip"><${UI.PriceStrip} mk=${mk} current=${p.list} est=${d.est} lo=${d.lo} hi=${d.hi} comps=${d.comps.map((c) => c.price)} floor=${d.floor} wtp=${study && study.result.range} extra=${rp !== p.list ? [{ v: rp, t: 'Escenario', cls: 'scn', y: 16 }] : []} /></div>
+      <div data-tour="strip"><${UI.PriceStrip} mk=${mk} current=${p.list} est=${d.est} estLabel="Mediana" lo=${d.model && d.model.lo} hi=${d.model && d.model.hi} comps=${d.comps.map((c) => c.price)} floor=${d.floor} wtp=${study && study.result.range} extra=${rp !== p.list ? [{ v: rp, t: 'Escenario', cls: 'scn', y: 16 }] : []} /></div>
       <div className="why"><h3><${Icon} n="spark" />Por qué</h3><p>${text}</p></div>
       <div><h3>Comparables usados (${d.nComps})</h3>
         ${d.comps.length ? html`<ol className="cp-list cp-num">${d.comps.map((c, i) => html`<li key=${c.q.id}><span><b>${i + 1}. ${c.q.name}</b> · ${A.brandName(E, c.q.brand)} · <b>${TP.fmt(c.price, mk)}</b>${c.s.factor && c.s.factor !== 1 ? html` <small className="muted">(publicado ${TP.fmt(c.q.list, mk)}; ajustado por ${c.s.unit} a la cantidad de tu producto)</small>` : null} · precio regular${c.promo ? html` <${Badge} tone="warn">en promoción: ${TP.fmt(c.q.promoPrice, mk)}<//>` : null} · ${c.s.label}${c.q.url ? html` · <a href=${c.q.url} target="_blank" rel="noopener noreferrer">ver</a>` : null}${c.s.why ? html`<small className="muted" style=${{ display: 'block' }}>${c.s.why.join(' · ')}</small>` : null}
@@ -120,11 +121,11 @@
         ${d.dropped.length ? html`<details className="assum"><summary>Descartados (${d.dropped.length}) y por qué</summary><ul>${d.dropped.map((x) => { const ex = Object.values(excl).find((e) => e.key === x.key && e.active); return html`<li key=${x.key}><b>${x.q.name}</b> · ${A.brandName(E, x.q.brand)} · ${TP.fmt(x.q.list, mk)} — ${x.why}${ex ? (ex.byName ? ' por ' + ex.byName + ' el ' + new Date(ex.at).toLocaleDateString('es-CO') : ' (registrando…)') + ': «' + ex.why + '»' : ''}${x.user && P.write && !P.guest ? html` <button type="button" className="linkbtn" onClick=${() => restore(x.key)}>Volver a incluir</button>` : null}</li>`; })}</ul></details>` : null}
       </div>
       ${dx ? html`<div className="dx"><b>${dx[0]}</b> · rotación ${Math.round(p.st * 100)} % (vendido sobre planeado) · ${dx[1]}</div>` : null}
-      ${contrib.length ? html`<div><h3>Qué explica el estimado</h3><p className="muted sm">Efecto de cada atributo frente al producto promedio de la categoría.</p><div className="contrib">${contrib.map((c) => html`<div key=${c.attr.id} className="cbr"><span>${c.attr.name} <em>nivel ${c.level}</em></span><div className="ctrack"><div className="czero"></div><div className=${'cbar ' + (c.eff < 0 ? 'neg' : '')} style=${{ left: c.eff >= 0 ? '50%' : 50 + (c.eff / cmx) * 50 + '%', width: (Math.abs(c.eff) / cmx) * 50 + '%' }}></div></div><b>${TP.pct(c.eff)}</b></div>`)}</div></div>` : null}
+      ${contrib.length ? html`<div><h3>Qué atributos cobran prima (modelo)</h3><p className="muted sm">Efecto de cada atributo frente al producto promedio de la categoría.</p><div className="contrib">${contrib.map((c) => html`<div key=${c.attr.id} className="cbr"><span>${c.attr.name} <em>nivel ${c.level}</em></span><div className="ctrack"><div className="czero"></div><div className=${'cbar ' + (c.eff < 0 ? 'neg' : '')} style=${{ left: c.eff >= 0 ? '50%' : 50 + (c.eff / cmx) * 50 + '%', width: (Math.abs(c.eff) / cmx) * 50 + '%' }}></div></div><b>${TP.pct(c.eff)}</b></div>`)}</div></div>` : null}
       <div className="scen" data-tour="scenario"><h3>Escenario</h3>
         <label className="fld" htmlFor="sc-price"><span>Precio a evaluar: <b>${TP.fmt(rp, mk)}</b> (${TP.pct(rp / p.list - 1, 1)} · redondeo: ${TP.ROUNDING[pol.rounding].toLowerCase()})</span><input id="sc-price" type="range" min=${lo} max=${hi} step=${(hi - lo) / 200} value=${price} onInput=${(e) => setPrice(+e.target.value)} /></label>
         <div className="kv sm">
-          <div><span>Posición en banda</span><b>${d.est ? (rp < d.lo ? 'Debajo' : rp > d.hi ? 'Encima' : 'Dentro') : '—'}</b></div>
+          <div><span>Posición en banda</span><b>${d.compRange ? (rp < d.lo ? 'Debajo' : rp > d.hi ? 'Encima' : 'Dentro') : '—'}</b></div>
           <div><span>Franja resultante</span><b>${TP.BAND_NAMES[TP.bandOf(rp, E.band[cat.id])]}</b></div>
           <div><span>Cambio vs. tope por ciclo</span><b className=${over ? 't-down' : ''}>${TP.pct(rp / p.list - 1, 1)} / ±${Math.round(pol.maxChange * 100)} %</b></div>
           ${hasCost ? html`<div><span>Margen bruto</span><b>${TP.pct(marg(p.list), 1, false)} → ${TP.pct(marg(rp), 1, false)}</b></div><div><span>Precio mínimo rentable</span><b className=${rp < d.floor ? 't-down' : ''}>${TP.fmt(d.floor, mk)}</b></div>` : html`<div className="wide"><span>Margen</span><b className="muted">Requiere el costo de este producto · <button className="linkbtn" type="button" onClick=${() => go(P.config ? 'data' : 'privados', { sub: 'privados' })}>cargar costos</button></b></div>`}
@@ -212,12 +213,15 @@
     const set = (k, v) => setS((o) => ({ ...o, [k]: v }));
     const m = E.model[cid], b = E.band[cid], mk = E.mk, pol = E.cfg.policy;
     const probe = { id: 'nuevo', typ: s.typ, mat: s.mat, lv: s.lv, color: cat.colors[0], list: 1, hasDesc: true, matPublic: true };
-    const comps = TP.comparablesFor(cat, probe, E.pool[cid], E.dec.comp, { limit: 8 });
+    const comps = TP.comparablesFor(cat, probe, E.pool[cid], E.dec.comp, { limit: TP.COMP_LIMIT });
     const pr = m.ok ? m.predict(s.lv) : null;
     const cost = I.parseMoney(s.cost) || 0;
     const floorRaw = cost ? cost / (1 - pol.minMargin) : null;
     const floor = floorRaw ? TP.roundUp(floorRaw, mk, pol.rounding) : null;
-    const est = pr ? pr.est : comps.length ? TP.median(comps.map((c) => c.price)) : null;
+    // referencia de mercado: mediana de comparables homologados (banda P25–P75 con 5 o más); el modelo solo si no hay comparables
+    const cps = comps.map((c) => c.price);
+    const band = cps.length >= TP.MIN_BAND ? { lo: TP.quantile(cps, 0.25), hi: TP.quantile(cps, 0.75) } : pr ? { lo: pr.lo, hi: pr.hi } : null;
+    const est = cps.length >= TP.MIN_REF ? TP.median(cps) : pr ? pr.est : null;
     // el redondeo sube cuando bajar rompería el piso de margen
     const sug = est ? TP.roundSafe(Math.max(est, floorRaw || 0), mk, pol.rounding, floorRaw) : null;
     const price = I.parseMoney(s.price) || 0;
@@ -256,12 +260,12 @@
         <section className="lout">
           <div className="panel">
             <div className="kpis compact">
-              <div className="kpi"><span>Estimado por atributos</span><b>${est ? TP.fmt(est, mk) : '—'}</b><em>${pr ? 'Banda ' + TP.fmt(pr.lo, mk, true) + ' – ' + TP.fmt(pr.hi, mk, true) : comps.length ? 'Mediana de comparables (sin modelo)' : 'Sin evidencia suficiente'}</em></div>
+              <div className="kpi"><span>Referencia de mercado</span><b>${est ? TP.fmt(est, mk) : '—'}</b><em>${cps.length >= TP.MIN_REF ? 'Mediana de ' + cps.length + ' comparables' + (band ? ' · banda ' + TP.fmt(band.lo, mk, true) + ' – ' + TP.fmt(band.hi, mk, true) : '') : pr ? 'Estimado del modelo por atributos (sin comparables)' : 'Sin evidencia suficiente'}</em></div>
               <div className="kpi"><span>Precio mínimo rentable</span><b>${floor ? TP.fmt(floor, mk) : '—'}</b><em>${floor ? 'margen mínimo ' + Math.round(pol.minMargin * 100) + ' %' : 'ingresa el costo'}</em></div>
               <div className="kpi"><span>Precio sugerido</span><b className="t-acc">${sug ? TP.fmt(sug, mk) : '—'}</b><em>${sug && floor && sug === floor ? 'limitado por el piso de rentabilidad' : 'estimado con el redondeo de tu política'}</em></div>
               <div className="kpi"><span>Costo objetivo</span><b>${price ? TP.fmt(price * (1 - pol.minMargin), mk) : sug ? TP.fmt(sug * (1 - pol.minMargin), mk) : '—'}</b><em>costo máximo para cumplir el margen ${price ? 'al precio propuesto' : 'al sugerido'}</em></div>
             </div>
-            ${est ? html`<${UI.PriceStrip} mk=${mk} current=${price || null} currentLabel="Propuesto" est=${est} lo=${pr && pr.lo} hi=${pr && pr.hi} comps=${comps.map((c) => c.q.list)} floor=${floor} wtp=${study && study.result.range} />` : html`<${Empty} title="Sin evidencia para estimar">No hay comparables con similitud suficiente en esta categoría.<//>`}
+            ${est ? html`<${UI.PriceStrip} mk=${mk} current=${price || null} currentLabel="Propuesto" est=${est} estLabel=${cps.length >= TP.MIN_REF ? 'Mediana' : 'Modelo'} lo=${pr && pr.lo} hi=${pr && pr.hi} comps=${cps} floor=${floor} wtp=${study && study.result.range} />` : html`<${Empty} title="Sin evidencia para estimar">No hay comparables con similitud suficiente en esta categoría.<//>`}
             <ul className="checks">
               ${price && floor ? html`<li className=${price >= floor ? 'ok' : 'no'}><${Icon} n=${price >= floor ? 'check' : 'alert'} s=${14} />${price >= floor ? 'Cumple el margen mínimo: ' + TP.pct((price - cost) / price, 0, false) : 'Queda por debajo del precio mínimo rentable'}</li>` : null}
               ${price && pr ? html`<li className=${price >= pr.lo && price <= pr.hi ? 'ok' : 'warn'}><${Icon} n=${price >= pr.lo && price <= pr.hi ? 'check' : 'alert'} s=${14} />${price < pr.lo ? 'Por debajo de lo que el mercado cobra por estos atributos' : price > pr.hi ? 'Por encima de la banda del mercado: necesitará un argumento de valor' : 'Dentro de la banda del mercado'} (${TP.pct(price / pr.est - 1)} vs. estimado)</li>` : null}

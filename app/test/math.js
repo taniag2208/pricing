@@ -74,12 +74,22 @@ function backlog() {
   let bad = 0, n = 0;
   for (let cost = 20000; cost < 400000; cost += 777) {
     const q = P('Prod ' + cost, cost * 1.9, { cost });
-    const dd = TP.diagnose(cat5, { ok: false }, q, Object.assign([1, 2, 3].map((k) => ({ q: P('c' + k, cost * 3), s: { score: 0.9 }, price: cost * (2.6 + k / 10) })), { dropped: [] }), pol, mk);
+    const dd = TP.diagnose(cat5, { ok: false }, q, Object.assign([1, 2, 3, 4, 5, 6].map((k) => ({ q: P('c' + k, cost * 3), s: { score: 0.9 }, price: cost * (2.4 + k / 10) })), { dropped: [] }), pol, mk);
     if (dd.action !== 'keep') { n++; if ((dd.scenario - cost) / dd.scenario < 0.55 - 1e-9) bad++; }
     const f = TP.roundUp(cost / 0.45, mk, 'psico');
     if ((f - cost) / f < 0.55 - 1e-9) bad++;
   }
   t('ningún precio sugerido bajo el piso de margen tras redondear', bad === 0, n + ' escenarios, ' + bad + ' bajo el piso');
+  // A) La banda de mercado sale de los comparables, con o sin modelo
+  const six = Object.assign([100, 110, 120, 130, 140, 150].map((v, k) => ({ q: P('k' + k, v * 1000), s: { score: 0.9 }, price: v * 1000 })), { dropped: [] });
+  const cheap = P('Mío barato', 90000);
+  const dA = TP.diagnose(cat5, { ok: false }, cheap, six, pol, mk);
+  t('sin modelo: banda P25–P75 de 6 comparables y sugerencia de subir', dA.compRange && dA.pos === 'below' && dA.action === 'up' && dA.evidence === 'solo comparables' && Math.round(dA.lo) === 112500 && Math.round(dA.hi) === 137500, 'banda ' + Math.round(dA.lo) + '–' + Math.round(dA.hi));
+  const fakeModel = { ok: true, predict: () => ({ est: 80000, lo: 70000, hi: 85000 }) };
+  const dB = TP.diagnose(cat5, fakeModel, cheap, six, pol, mk);
+  t('con modelo que no coincide: misma banda, evidencia mixta', dB.lo === dA.lo && dB.pos === 'below' && dB.evidence === 'mixta' && dB.model.est === 80000);
+  const dC = TP.diagnose(cat5, { ok: false }, cheap, Object.assign(six.slice(0, 4), { dropped: [] }), pol, mk);
+  t('con 4 comparables: sin banda, con mediana de referencia y sin sugerencia', dC.pos === 'na' && dC.action === 'keep' && isFinite(dC.gapComp) && /necesita 5/.test(dC.bandWhy));
   return r;
 }
 const checks = [

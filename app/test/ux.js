@@ -78,7 +78,7 @@ async function audit(page) {
   const c2 = await b.newContext({ viewport: { width: 1440, height: 900 } });
   await c2.addInitScript(() => { for (const k of ['overview', 'market', 'advisor']) localStorage.setItem('tita-tour-' + k, '1'); const t = setInterval(() => { if (window.TP && window.TP.fitModel) { window.TP.minSample = () => 100000; clearInterval(t); } }, 2); });
   const p2 = await c2.newPage(); p2.setDefaultTimeout(30000); p2.on('pageerror', (e) => errs.push(e.message));
-  await p2.goto('http://localhost:4320/?analisis=' + tok); await p2.waitForSelector('text=Sin banda calculada');
+  await p2.goto('http://localhost:4320/?analisis=' + tok); await p2.waitForSelector('text=modelo por atributos no disponible');
   for (const [v, w, h] of VIEWS) { await p2.setViewportSize({ width: w, height: h }); await sleep(250); await record(p2, '6-sin-modelo', v); }
   await p2.setViewportSize({ width: 1440, height: 900 });
   await p2.click('.side >> text=Pricing Advisor'); await p2.waitForSelector('.advgrid tbody tr'); await p2.click('.advgrid tbody tr >> nth=0'); await p2.waitForSelector('.decision');

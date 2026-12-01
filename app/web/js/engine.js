@@ -372,51 +372,51 @@
   TP.bandOf = (price, b) => (price < b.c1 ? 0 : price < b.c2 ? 1 : 2);
 
   /* ---------- diagnóstico por producto ---------- */
-  // Todas las cifras de comparables salen de la misma lista (comps): conteo, mediana, rango P25–P75 y brecha.
-  // Se reproducen a mano con las filas visibles (c.price = precio regular del comparable, ajustado a la cantidad del producto propio).
+  // BANDA DE MERCADO = comparables homologados. Todas las cifras salen de la misma lista (comps): conteo, mediana,
+  // banda P25–P75 y brecha. Se reproducen a mano con las filas visibles (c.price = precio regular, ajustado por unidad).
+  // El modelo por atributos ya no define la banda: si valida (≥ 50 % fuera de muestra) se usa como segunda opinión.
+  TP.MIN_BAND = 5;   // comparables mínimos para calcular la banda
+  TP.MIN_REF = 3;    // comparables mínimos para mostrar la mediana como referencia
+  TP.COMP_LIMIT = 10; // comparables usados por producto (los más parecidos)
   TP.diagnose = function (cat, model, p, comps, policy, mk) {
     const out = { p, comps, dropped: comps.dropped || [] };
-    const prices = comps.map((c) => c.price != null ? c.price : c.q.list);
+    const prices = comps.map((c) => (c.price != null ? c.price : c.q.list));
     out.nComps = comps.length;
     out.compMedian = prices.length ? median(prices) : NaN;
-    out.compRange = prices.length >= 3 ? [quantile(prices, 0.25), quantile(prices, 0.75)] : null;
-    out.gapComp = prices.length >= 2 ? p.list / out.compMedian - 1 : NaN;
+    out.compRange = prices.length >= TP.MIN_BAND ? [quantile(prices, 0.25), quantile(prices, 0.75)] : null;
+    out.gapComp = prices.length >= TP.MIN_REF ? p.list / out.compMedian - 1 : NaN;
     out.promoShare = comps.length ? comps.filter((c) => c.promo).length / comps.length : 0;
-    if (model && model.ok) {
-      const pr = model.predict(p.lv);
-      Object.assign(out, pr);
-      out.gap = p.list / pr.est - 1;
-      out.pos = p.list < pr.lo ? 'below' : p.list > pr.hi ? 'above' : 'in';
-    } else out.pos = 'na';
-    const agreeUp = out.gapComp <= -0.08, agreeDown = out.gapComp >= 0.08;
-    if (out.pos === 'below') { out.action = 'up'; out.evidence = agreeUp ? 'consistente' : 'mixta'; }
-    else if (out.pos === 'above') { out.action = 'down'; out.evidence = agreeDown ? 'consistente' : 'mixta'; }
-    else if (out.pos === 'in') { out.action = 'keep'; out.evidence = 'consistente'; }
-    else {
-      // Sin modelo: solo se sugiere un cambio con al menos 3 comparables y si el precio queda fuera de su rango central (P25–P75).
-      if (!out.compRange) out.action = 'keep';
-      else out.action = p.list < out.compRange[0] * 0.97 ? 'up' : p.list > out.compRange[1] * 1.03 ? 'down' : 'keep';
-      out.evidence = out.compRange ? 'solo comparables' : 'insuficiente';
-    }
-    // posición frente a los comparables (rango P25–P75 de la misma lista): sirve cuando no hay banda del modelo
-    out.side = out.compRange ? (p.list < out.compRange[0] ? 'below' : p.list > out.compRange[1] ? 'above' : 'in') : 'na';
-    // la brecha de referencia es una sola: la del modelo si existe, si no la de la mediana de comparables
-    out.ref = isFinite(out.gap) ? 'modelo' : isFinite(out.gapComp) ? 'mediana' : null;
-    out.refGap = isFinite(out.gap) ? out.gap : out.gapComp;
-    out.refPrice = isFinite(out.est) ? out.est : out.compMedian;
+    // referencia y banda del mercado (las que muestran todas las pantallas)
+    out.ref = isFinite(out.gapComp) ? 'mediana' : null;
+    out.est = isFinite(out.gapComp) ? out.compMedian : undefined;
+    out.refPrice = out.est;
+    out.gap = out.refGap = out.gapComp;
+    if (out.compRange) { out.lo = out.compRange[0]; out.hi = out.compRange[1]; out.pos = p.list < out.lo ? 'below' : p.list > out.hi ? 'above' : 'in'; }
+    else out.pos = 'na';
+    out.side = out.pos;
+    out.bandWhy = out.compRange ? null : out.nComps ? 'tiene ' + out.nComps + ' comparable' + (out.nComps > 1 ? 's' : '') + ' y la banda necesita ' + TP.MIN_BAND : 'ningún producto de la competencia pasó la homologación';
+    // segunda opinión del modelo por atributos (solo si validó)
+    if (model && model.ok) { const pr = model.predict(p.lv); out.model = { ...pr, gap: p.list / pr.est - 1, pos: p.list < pr.lo ? 'below' : p.list > pr.hi ? 'above' : 'in' }; }
+    if (out.pos === 'below' || out.pos === 'above') {
+      out.action = out.pos === 'below' ? 'up' : 'down';
+      // con modelo: consistente si apunta en la misma dirección; sin modelo, la evidencia son los comparables
+      out.evidence = out.model ? ((out.pos === 'below') === (out.model.gap < 0) ? 'consistente' : 'mixta') : 'solo comparables';
+    } else if (out.pos === 'in') { out.action = 'keep'; out.evidence = out.model && out.model.pos !== 'in' ? 'mixta' : out.model ? 'consistente' : 'solo comparables'; }
+    else { out.action = 'keep'; out.evidence = 'insuficiente'; }
     const mc = policy.maxChange;
     const cm = out.compMedian;
     const stepOf = policy.rounding === 'multiplo' ? mk.step : mk.id === 'CO' || mk.id === 'CL' ? 1000 : mk.id === 'MX' ? 10 : 1;
-    if (out.action === 'up') { out.scenario = TP.roundPrice(Math.min(isFinite(out.est) ? out.est : cm, p.list * (1 + mc)), mk, policy.rounding); if (!(out.scenario > p.list)) out.scenario = TP.roundPrice(p.list + stepOf, mk, policy.rounding); }
-    else if (out.action === 'down') { out.scenario = TP.roundPrice(Math.max(isFinite(out.est) ? out.est : cm, p.list * (1 - mc)), mk, policy.rounding); if (!(out.scenario < p.list)) out.scenario = TP.roundPrice(p.list - stepOf, mk, policy.rounding); }
+    if (out.action === 'up') { out.scenario = TP.roundPrice(Math.min(cm, p.list * (1 + mc)), mk, policy.rounding); if (!(out.scenario > p.list)) out.scenario = TP.roundPrice(p.list + stepOf, mk, policy.rounding); }
+    else if (out.action === 'down') { out.scenario = TP.roundPrice(Math.max(cm, p.list * (1 - mc)), mk, policy.rounding); if (!(out.scenario < p.list)) out.scenario = TP.roundPrice(p.list - stepOf, mk, policy.rounding); }
     else out.scenario = p.list;
     if (out.action !== 'keep' && Math.abs(out.scenario / p.list - 1) < 0.01) { out.action = 'keep'; out.scenario = p.list; }
     // Piso de margen: precio mínimo exacto y su versión redondeada HACIA ARRIBA; ningún precio sugerido queda por debajo.
     out.floorRaw = policy.useCost && p.cost > 0 && policy.minMargin < 1 ? p.cost / (1 - policy.minMargin) : null;
     out.floor = out.floorRaw ? TP.roundUp(out.floorRaw, mk, policy.rounding) : null;
     if (out.floor && out.action !== 'keep' && out.scenario < out.floorRaw) out.scenario = out.floor;
-    const mag = isFinite(out.refGap) ? Math.abs(out.refGap) * (out.ref === 'modelo' ? 1 : 0.6) : 0;
-    out.priority = out.action === 'keep' ? 0 : mag * (out.evidence === 'consistente' ? 1 : 0.55);
+    // prioridad: tamaño de la brecha × solidez (más comparables y modelo coincidente pesan más)
+    const mag = isFinite(out.refGap) ? Math.abs(out.refGap) : 0;
+    out.priority = out.action === 'keep' ? 0 : mag * Math.min(1, out.nComps / 8) * (out.evidence === 'mixta' ? 0.55 : 1);
     return out;
   };
 

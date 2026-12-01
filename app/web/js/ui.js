@@ -210,13 +210,13 @@
   };
 
   /* ---------- banda de precio de un producto (Advisor y Lanzamiento) ---------- */
-  UI.PriceStrip = function ({ mk, current, currentLabel, est, lo, hi, comps, floor, wtp, extra }) {
+  UI.PriceStrip = function ({ mk, current, currentLabel, est, estLabel, lo, hi, comps, floor, wtp, extra }) {
     const vals = [current, est, lo, hi, floor, ...(comps || []), ...(wtp || []), ...(extra || []).map((e) => e.v)].filter((v) => v > 0 && isFinite(v));
     if (!vals.length) return null;
     const [d0, d1] = domain(vals, 0.12);
     const W = 760, L = 16, R = 16, H = 132;
     const x = logScale(d0, d1, L, W - R);
-    const c25 = comps && comps.length >= 2 ? TP.quantile(comps, 0.25) : null, c75 = comps && comps.length >= 2 ? TP.quantile(comps, 0.75) : null;
+    const c25 = comps && comps.length >= TP.MIN_BAND ? TP.quantile(comps, 0.25) : null, c75 = comps && comps.length >= TP.MIN_BAND ? TP.quantile(comps, 0.75) : null;
     const lab = (v, txt, yy, cls) => html`<g><line x1=${x(v)} x2=${x(v)} y1="26" y2="92" className=${'mk ' + cls} /><text x=${Math.min(W - 60, Math.max(60, x(v)))} y=${yy} textAnchor="middle" className=${'mkl ' + cls}>${txt}</text></g>`;
     return html`<div className="chart"><svg viewBox=${`0 0 ${W} ${H}`} className="svgc" role="img" aria-label="Precio frente a bandas de referencia">
       ${logTicks(d0, d1, 7).map((t) => html`<g key=${t}><line x1=${x(t)} x2=${x(t)} y1="26" y2="96" className="grid" /><text x=${x(t)} y="112" textAnchor="middle" className="tick">${TP.fmt(t, mk, true)}</text></g>`)}
@@ -225,11 +225,11 @@
       ${c25 ? html`<rect x=${x(c25)} y="66" width=${Math.max(3, x(c75) - x(c25))} height="12" rx="4" className="bandc" />` : null}
       ${(comps || []).map((c, i) => html`<circle key=${i} cx=${x(c)} cy="72" r="3.5" className="cdot" />`)}
       ${wtp && wtp[0] ? html`<rect x=${x(wtp[0])} y="82" width=${x(wtp[1]) - x(wtp[0])} height="8" rx="3" className="bandw" />` : null}
-      ${est ? lab(est, 'Estimado ' + TP.fmt(est, mk, true), 16, 'est') : null}
+      ${est ? lab(est, (estLabel || 'Mediana') + ' ' + TP.fmt(est, mk, true), 16, 'est') : null}
       ${current ? lab(current, (currentLabel || 'Actual') + ' ' + TP.fmt(current, mk, true), 126, 'cur') : null}
       ${(extra || []).map((e, i) => html`<g key=${i}>${lab(e.v, e.t + ' ' + TP.fmt(e.v, mk, true), e.y || 126, e.cls || 'cur')}</g>`)}
     </svg>
-    <div className="legend">${lo ? html`<span><i className="sw bandm"></i>Banda del modelo P10–P90</span>` : null}${c25 ? html`<span><i className="sw bandc"></i>Comparables P25–P75 (puntos = cada comparable)</span>` : null}${floor ? html`<span><i className="sw floor"></i>Bajo el piso de rentabilidad</span>` : null}${wtp && wtp[0] ? html`<span><i className="sw bandw"></i>Rango aceptable declarado (Pulse)</span>` : null}</div></div>`;
+    <div className="legend">${lo ? html`<span><i className="sw bandm"></i>Segunda opinión: modelo por atributos P10–P90</span>` : null}${c25 ? html`<span><i className="sw bandc"></i>Banda de mercado P25–P75 (puntos = cada comparable)</span>` : null}${floor ? html`<span><i className="sw floor"></i>Bajo el piso de rentabilidad</span>` : null}${wtp && wtp[0] ? html`<span><i className="sw bandw"></i>Rango aceptable declarado (Pulse)</span>` : null}</div></div>`;
   };
 
   /* ---------- coeficientes del modelo ---------- */

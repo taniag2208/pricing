@@ -27,9 +27,23 @@ Responde al documento «Backlog del prototipo de Pricing · Prioridades para el 
 | 4 | Ningún precio sugerido bajo el piso de margen | Automatizada (`math.js`). |
 | 5 | Revisión manual de 50 recomendaciones (< 10 % cambia) | Manual: requiere correr los cuatro catálogos reales después del despliegue. |
 
+## A · La banda de mercado sale de los comparables (corrección de raíz)
+
+Antes, la banda de precio (y con ella «por debajo / por encima», la sugerencia y la brecha) dependía del modelo por atributos, que en los cuatro catálogos de prueba no validó (14–24 % fuera de muestra contra un mínimo de 50 %). Por eso las columnas Estimado y Brecha salían vacías.
+
+Ahora:
+
+- **Banda de mercado** = rango P25–P75 del precio regular, ajustado por unidad, de los comparables homologados de cada producto. Se calcula con **5 o más comparables** (`TP.MIN_BAND`); se usan hasta 10 por producto (`TP.COMP_LIMIT`).
+- **Referencia** = mediana de esos comparables. Con 3 o 4 comparables se muestra como referencia, pero no hay banda ni sugerencia; el producto dice por qué (`bandWhy`).
+- **Sugerencia:** subir si el precio queda bajo el P25, revisar si queda sobre el P75. El escenario va hacia la mediana, con el tope por ciclo y el piso de margen.
+- **Modelo por atributos = segunda opinión.** Solo si valida: cambia la evidencia a «consistente» o «mixta», agrega su estimado a la ficha y explica qué atributos cobran prima (pestaña «Modelo por atributos»). Si no valida, la alerta es informativa y **no deja vacía ninguna pantalla**.
+- **Confianza:** media con 5 a 7 comparables; alta con 8 o más y el modelo coincidiendo; baja si el modelo no coincide.
+- Funciona igual en el Overview, el Pricing Advisor, Producto vs. producto, el simulador de lanzamiento y el Copiloto.
+- **Pruebas:** `math.js` (banda sin modelo, modelo que no coincide, 4 comparables sin banda); `quick.js` (Copiloto = ficha, mediana a mano); `ux.js` (pantallas con el modelo forzado a abstenerse: los 40 productos tienen banda).
+
 ## Lo que queda abierto
 
-- **Decisión sobre el modelo por atributos (antes del 15/12).** El código ya hace lo que pide la segunda opción: el modelo solo se usa con 50 % o más de ajuste fuera de muestra, y sin modelo todo se presenta como «posición frente a la mediana de comparables homologados». Recomendación: aprobar esa opción y replantear el modelo después del 31/01, con los catálogos de prueba como muestra. La decisión es del Dev Lead.
+- **Decisión sobre el modelo por atributos (antes del 15/12).** Con A, el producto ya funciona como la segunda opción del backlog: la recomendación es la posición frente a comparables homologados y el modelo es una segunda opinión solo si valida. Queda para el Dev Lead aprobarlo y fechar el replanteamiento del modelo (después del 31/01).
 - **Porción** como unidad de normalización: no se lee de forma confiable del nombre; hoy se normaliza por 100 ml, 100 g y unidades.
 - **Histórico de promociones (P1-3):** no está en este alcance. El precio promocional se detecta por precio tachado, no por fecha de evento.
 - El texto comercial que menciona la regresión no está en este repositorio.
