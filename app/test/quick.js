@@ -43,6 +43,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.screenshot({ path: path.join(OUT, 'q3-overview.png') });
   out.push('aviso referencias: ' + (await page.locator('text=no entraron al análisis de precios').count()) + ' · pendientes: ' + (await page.locator('text=quedaron como referencia pendiente').count()) + ' · motivo escala: ' + (await page.locator('text=precios en otra escala o moneda').count()));
   out.push('guest nav: ' + (await page.locator('.side nav').innerText().catch(() => '')).replace(/\n+/g, ' | '));
+  // Prueba de aceptación 2 y 3: misma cifra en Copiloto, Overview y Pricing Advisor; mediana reproducible con las filas visibles
+  await step('consistency', async () => {
+    const r = await page.evaluate(() => {
+      const A = TP.app, E = A.lastE;
+      const rank = A.copilotTools(E, { go: () => {} }).find((t) => t.name === 'ranking_brecha').execute({ direccion: 'debajo', limite: 25 });
+      const d = E.allDiag.find((x) => x.p.name === rank[0].producto);
+      return { n: rank.length, top: rank[0], diagGap: Math.round(d.gapComp * 1000) / 1000, nComps: d.nComps, cat: d.cat.id, id: d.p.id, below: E.allDiag.filter((x) => x.gapComp < 0).length };
+    });
+    out.push('copiloto ranking debajo: ' + r.n + ' (pantalla: ' + r.below + ') · ' + r.top.producto + ' ' + r.top.brecha_vs_mediana + ' vs ficha ' + r.diagGap + ' · ' + r.top.comparables + ' comparables');
+    if (r.top.brecha_vs_mediana !== r.diagGap || r.top.comparables !== r.nComps) throw new Error('Copiloto y ficha no coinciden');
+    await page.evaluate(({ cat, id }) => { location.hash = '#advisor'; }, r);
+    await page.click('.side >> text=Pricing Advisor');
+    if (await page.locator('.tour-card').count()) await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    if (await page.locator('.tour-card').count()) await page.keyboard.press('Escape');
+    await page.click('.advgrid tbody tr:has-text("' + r.top.producto + '")');
+    await page.waitForSelector('.decision');
+    const rows = await page.locator('.cp-num li').evaluateAll((ls) => ls.map((l) => { const b = l.querySelectorAll('b')[1]; return Number(b.textContent.replace(/[^0-9]/g, '')); }));
+    const sorted = [...rows].sort((a, b) => a - b); const med = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+    const medTxt = await page.locator('p:has-text("Mediana =")').innerText();
+    const shown = Number((medTxt.match(/:\s*\$([\d.]+)/) || [])[1].replace(/\./g, ''));
+    const head = await page.locator('h3:has-text("Comparables usados")').innerText();
+    out.push('ficha: ' + head + ' · filas ' + rows.length + ' · mediana a mano ' + med + ' · mostrada ' + shown + ' · ' + medTxt.split('Brecha')[1].split('.')[0]);
+    if (Math.abs(med - shown) > 1 || !head.includes('(' + rows.length + ')')) throw new Error('la mediana o el conteo no se reproducen con las filas visibles');
+  });
   await step('market', async () => { await page.click('.side >> text=Market Intelligence'); await page.waitForSelector('.tour-card', { timeout: 8000 }); out.push('guía market abierta: ' + (await page.locator('#tour-t').innerText())); await page.keyboard.press('Escape'); await page.waitForTimeout(300); if (await page.locator('.tour-card').count()) throw new Error('Esc no cerró la guía'); });
   await page.screenshot({ path: path.join(OUT, 'q4-market.png') });
   const checks = await page.evaluate(async () => {

@@ -34,13 +34,62 @@ const sKing = TP.similarity(hc, mkp('Colchón Nube King 200x200', [3, 3, 3]), mk
 const sSame = TP.similarity(hc, mkp('Colchón Nube Queen 160x190', [3, 3, 3]), mkp('Colchón Brisa Queen 160 x 190 cm', [3, 4, 3]));
 const vol = TP.sizeOf('Shampoo nutritivo 400 ml'), vol2 = TP.sizeOf('Shampoo nutritivo 1 L');
 console.log('HOMOLOGACIÓN king vs sencillo', sKing.score.toFixed(2), sKing.why.join(' | '), '· queen vs queen', sSame.score.toFixed(2), '· volumen', vol.v, vol2.v);
+// 6) Casos del backlog de pruebas (24/11): homologación por EAN, formato, medida, género, unidad y rango de precio;
+//    una sola lista de comparables; redondeo que respeta el piso de margen.
+function backlog() {
+  const cat5 = { attrs: [0, 1, 2, 3, 4].map((i) => ({ id: 'a' + i, name: 'A' + i })) };
+  const P = (name, list, extra) => ({ id: name, name, typ: 'T', mat: 'M', lv: [3, 3, 3, 3, 3], lvRaw: [3, 3, 3, 3, 3], list, hasDesc: true, matPublic: true, ...(extra || {}) });
+  const r = [];
+  const t = (name, ok, info) => { console.log((ok ? 'ok   ' : 'MAL  ') + name + (info ? ' · ' + info : '')); r.push(!!ok); };
+  const s1 = TP.similarity(cat5, P('Barra de proteína Quest 60 g', 1), P('Ensure solución oral 237 ml', 1));
+  t('barra de proteína ≠ solución oral', s1.excluded, s1.excluded);
+  const s2 = TP.similarity(cat5, P('Malteada Quest tetrapak 325 ml', 1), P('Proteína Quest en polvo 900 g', 1));
+  t('tetrapak 325 ml ≠ polvo 900 g', s2.excluded, s2.excluded);
+  const s3 = TP.similarity(cat5, P('Colchón Comodísimos Queen', 1), P('Colchón Spring 1,00 m', 1));
+  t('colchón Queen ≠ colchón 1,00 m', s3.excluded, s3.excluded);
+  const s4 = TP.similarity(cat5, P('Tenis running hombre Pro', 1), P('Tenis running mujer Pro', 1));
+  t('tenis hombre ≠ tenis mujer', s4.excluded, s4.excluded);
+  const s5 = TP.similarity(cat5, P('Whey 900 g', 1), P('Whey 450 g', 1));
+  t('misma proteína 900 g vs 450 g: comparable por precio por 100 g', !s5.excluded && s5.factor === 2 && s5.label !== 'Muy similar', 'factor ' + s5.factor);
+  const s6 = TP.similarity(cat5, P('Producto X', 1, { ean: '7701234567890', typ: 'A' }), P('Otro nombre', 1, { ean: '7701234567890', typ: 'B' }));
+  t('mismo EAN = mismo producto', s6.score === 1 && s6.ean);
+  const few = P('Bolso Uno', 1, { lv: [3, 3, 3, 3, 3], lvRaw: [3, 3, 3, 3, 3] }), few2 = P('Bolso Dos', 1, { lv: [3, 3, 4, 4, 4], lvRaw: [3, 3, 4, 4, 4] });
+  const s7 = TP.similarity(cat5, few, few2);
+  t('2 de 5 atributos coinciden: no es «Muy similar»', s7.label !== 'Muy similar', s7.label + ' ' + s7.score.toFixed(2));
+  // New Balance de $1,2 M frente a tenis de $168.000: fuera del rango de precio
+  const own = P('Tenis urbano blanco', 168000);
+  const pool = [150000, 160000, 175000, 182000, 190000, 1200000].map((v, i) => P('Tenis urbano blanco ' + ['A', 'B', 'C', 'D', 'E', 'NB'][i], v, { id: 'c' + i }));
+  const comps = TP.comparablesFor(cat5, own, pool, {}, { limit: 5 });
+  t('comparable con precio atípico descartado', !comps.some((c) => c.q.list === 1200000) && comps.dropped.some((x) => x.q.list === 1200000 && /fuera de rango/.test(x.why)));
+  // exclusión del usuario: recalcula
+  const comps2 = TP.comparablesFor(cat5, own, pool, { [own.id + '>c0']: 'reject' }, { limit: 5 });
+  t('comparable excluido por el usuario no se usa', !comps2.some((c) => c.q.id === 'c0') && comps2.dropped.some((x) => x.user));
+  // una sola lista: conteo y mediana se reproducen con las filas visibles
+  const mk = TP.MARKETS.CO, pol = { maxChange: 0.12, rounding: 'psico', minMargin: 0.55, useCost: true };
+  const d = TP.diagnose(cat5, { ok: false }, own, comps, pol, mk);
+  const rows = d.comps.map((c) => c.price).sort((a, b) => a - b);
+  const handMed = rows.length % 2 ? rows[(rows.length - 1) / 2] : (rows[rows.length / 2 - 1] + rows[rows.length / 2]) / 2;
+  t('mediana reproducible a mano con las filas visibles', d.nComps === d.comps.length && d.compMedian === handMed && Math.abs(d.gapComp - (own.list / handMed - 1)) < 1e-12, d.nComps + ' filas · mediana ' + handMed);
+  // redondeo psicológico nunca bajo el piso de margen (55 %)
+  let bad = 0, n = 0;
+  for (let cost = 20000; cost < 400000; cost += 777) {
+    const q = P('Prod ' + cost, cost * 1.9, { cost });
+    const dd = TP.diagnose(cat5, { ok: false }, q, Object.assign([1, 2, 3].map((k) => ({ q: P('c' + k, cost * 3), s: { score: 0.9 }, price: cost * (2.6 + k / 10) })), { dropped: [] }), pol, mk);
+    if (dd.action !== 'keep') { n++; if ((dd.scenario - cost) / dd.scenario < 0.55 - 1e-9) bad++; }
+    const f = TP.roundUp(cost / 0.45, mk, 'psico');
+    if ((f - cost) / f < 0.55 - 1e-9) bad++;
+  }
+  t('ningún precio sugerido bajo el piso de margen tras redondear', bad === 0, n + ' escenarios, ' + bad + ' bajo el piso');
+  return r;
+}
 const checks = [
   m.ok && near(m.coef[0].b, 0.1, 0.02) && near(m.coef[1].b, 0.05, 0.02) && !m.coef[2].sig && m.excluded.length >= 1,
   m.coverage > 0.65 && m.coverage < 0.92,
   c.rows.every((x, j) => x.pw.every((v, i) => near(v, U[j][i] - TP.mean(U[j]), 0.2))) && c.pricePw.every((v, i) => near(v, PU[i] - TP.mean(PU), 0.2)),
   vw.pmc < vw.opp && vw.opp < vw.ipp && vw.ipp < vw.pme,
   did.lo < Math.log(1.2) / Math.log(0.9) && did.hi > Math.log(1.2) / Math.log(0.9),
-  sKing.sizeMismatch && sKing.score < 0.7 && !sSame.sizeMismatch && sSame.score >= 0.7 && vol.v === 400 && vol2.v === 1000,
+  !!sKing.excluded && !sSame.excluded && sSame.score >= 0.7 && vol.v === 400 && vol2.v === 1000,
+  ...backlog(),
 ];
 console.log(checks.every(Boolean) ? 'OK' : 'FALLÓ ' + JSON.stringify(checks));
 process.exit(checks.every(Boolean) ? 0 : 1);

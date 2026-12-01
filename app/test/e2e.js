@@ -65,8 +65,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await cp.screenshot({ path: path.join(OUT, 'c1-overview.png') });
   const nav = await cp.locator('.side nav').innerText().catch(() => '');
   errs.push('client nav has admin items: ' + /Catálogo y clasificación|Configuración|Usuarios/.test(nav));
-  await step('client advisor', async () => { await cp.click('.side >> text=Pricing Advisor'); await cp.click('.advgrid tbody tr >> nth=0'); await cp.locator('#sc-price').fill(String(await cp.locator('#sc-price').getAttribute('max'))); await cp.click('button:has-text("Enviar a aprobación")'); await cp.waitForTimeout(500); await cp.click('.tabs >> text=Bandeja de aprobación'); await cp.click('button:has-text("Aprobar")'); await cp.waitForSelector('text=aprobado'); });
+  await step('client advisor', async () => { await cp.click('.side >> text=Pricing Advisor'); await cp.click('.advgrid tbody tr >> nth=0'); await cp.locator('#sc-price').fill(String(await cp.locator('#sc-price').getAttribute('max'))); console.log('fuera del tope sin justificación, botón deshabilitado: ' + (await cp.locator('button:has-text("Enviar a aprobación")').isDisabled())); const api = await cp.evaluate(async () => (await fetch('/api/orgs/cliente-demo/docs/approvals/tst1', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pid: 'x', from: 100000, to: 140000, note: '' }) })).status); console.log('API sin justificación fuera del tope: ' + api); await cp.fill('#sc-note', 'Lanzamiento de la nueva colección con materiales premium'); await cp.click('button:has-text("Enviar a aprobación")'); await cp.waitForTimeout(500); await cp.click('.tabs >> text=Bandeja de aprobación'); await cp.click('button:has-text("Aprobar")'); await cp.waitForSelector('text=aprobado'); });
   await cp.screenshot({ path: path.join(OUT, 'c2-approved.png') });
+  // P0-4: excluir un comparable con motivo; la ficha se recalcula y la exclusión queda registrada con usuario y motivo
+  await step('exclude comparable', async () => {
+    await cp.click('.tabs >> text=Diagnóstico'); await cp.click('.advgrid tbody tr >> nth=0'); await cp.waitForSelector('.decision');
+    const first = async () => (await cp.locator('.cp-num li >> nth=0 >> b >> nth=0').innerText()).replace(/^1\.\s*/, '');
+    const name = await first(); const medBefore = await cp.locator('p:has-text("Mediana =")').innerText();
+    await cp.click('.cp-num li >> nth=0 >> button:has-text("Excluir")'); await cp.fill('.exask input', 'Es otra presentación'); await cp.click('button:has-text("Excluir y recalcular")');
+    await cp.waitForFunction((n) => ![...document.querySelectorAll('.cp-num li b')].some((b) => b.textContent.includes(n + ' ') || b.textContent.endsWith(n)), name, { timeout: 8000 });
+    const medAfter = await cp.locator('p:has-text("Mediana =")').innerText();
+    await cp.click('summary:has-text("Descartados")');
+    const log = await cp.locator('details:has(summary:has-text("Descartados"))').innerText();
+    console.log('registro: ' + log.split('\n').find((l) => /Es otra/.test(l))); console.log('exclusión de «' + name + '»: sale de la lista · mediana recalculada: ' + (medBefore !== medAfter) + ' · registro con motivo: ' + /Es otra presentación/.test(log) + ' · con usuario: ' + /por Laura/.test(log));
+    const bad = await cp.evaluate(async () => (await fetch('/api/orgs/cliente-demo/docs/excl/zz', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'a>b', active: true, why: '' }) })).status);
+    console.log('exclusión sin motivo por API: ' + bad);
+  });
   await step('client copilot', async () => { await cp.click('.cpbtn'); await cp.fill('#cp-q', '¿Cómo vamos?'); await cp.press('#cp-q', 'Enter'); await cp.waitForSelector('text=Resumen recibido', { timeout: 15000 }); });
   await cp.screenshot({ path: path.join(OUT, 'c3-copilot.png') });
   // permisos por API

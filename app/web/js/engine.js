@@ -60,6 +60,14 @@
       default: return Math.round(v);
     }
   };
+  // Redondeo que nunca rompe un piso: si el redondeo normal queda por debajo de minPrice, sube al siguiente precio redondeado.
+  TP.roundUp = function (v, mk, mode) {
+    let r = TP.roundPrice(v, mk, mode);
+    const step = mode === 'none' ? (mk.dec ? 0.01 : 1) : mode === 'multiplo' ? mk.step : mk.id === 'CO' || mk.id === 'CL' ? 1000 : mk.id === 'MX' ? 10 : 1;
+    for (let i = 0; r < v - 1e-9 && i < 1000; i++) r = TP.roundPrice(r + step, mk, mode) > r ? TP.roundPrice(r + step, mk, mode) : r + step;
+    return r;
+  };
+  TP.roundSafe = (v, mk, mode, minPrice) => { const r = TP.roundPrice(v, mk, mode); return minPrice > 0 && r < minPrice ? TP.roundUp(Math.max(v, minPrice), mk, mode) : r; };
   TP.fmt = function (v, mk, compact) {
     if (v == null || !isFinite(v)) return '—';
     if (compact && v >= 100000) {
@@ -233,7 +241,11 @@
   TP.sizeOf = function (name) {
     const t = strip(String(name || ''));
     const dim = t.match(/(\d{2,3}(?:[.,]\d)?)\s*(?:x|×|\*)\s*(\d{2,3}(?:[.,]\d)?)(?:\s*(?:x|×|\*)\s*\d{1,3})?\s*(cm)?/);
-    if (dim) { const w = parseFloat(dim[1].replace(',', '.')), h = parseFloat(dim[2].replace(',', '.')); return { kind: 'dim', v: Math.min(w, h) * Math.max(w, h), label: Math.min(w, h) + '×' + Math.max(w, h) }; }
+    const BEDCTX = /colch|cama|sabana|base|protector|edredon|cubrelecho|plumon|topper/.test(t);
+    const bedW = (cm) => (cm <= 105 ? 2 : cm <= 125 ? 3 : cm <= 145 ? 4 : cm <= 165 ? 5 : 6);
+    if (dim) { const w = parseFloat(dim[1].replace(',', '.')), h = parseFloat(dim[2].replace(',', '.')); const mn = Math.min(w, h), mx = Math.max(w, h); if (BEDCTX && mx >= 180 && mx <= 215 && mn >= 80) return { kind: 'bed', v: bedW(mn), label: mn + '×' + mx }; return { kind: 'dim', v: mn * mx, label: mn + '×' + mx }; }
+    const mw = BEDCTX && t.match(/\b([12][.,]\d{1,2})\s*(?:m|mts?|metros?)\b/);
+    if (mw) { const cm = parseFloat(mw[1].replace(',', '.')) * 100; return { kind: 'bed', v: bedW(cm), label: mw[1] + ' m' }; }
     const bed = t.match(/\b(super king|king|queen|semidoble|doble|sencill[oa]|twin|full|cuna)\b/);
     if (bed) { const k = bed[1].replace('super king', 'king'); return { kind: 'bed', v: BED[k] || BED[k.replace(/a$/, 'o')], label: bed[1] }; }
     const vol = t.match(/(\d+(?:[.,]\d+)?)\s*(ml|cc|litros?|lts?|l)\b/);
@@ -244,7 +256,51 @@
   };
   const NAME_STOP = new Set(['para', 'con', 'sin', 'de', 'del', 'la', 'el', 'los', 'las', 'y', 'en', 'por', 'mujer', 'hombre', 'unisex', 'color', 'talla', 'ref']);
   const tokensOf = (n) => new Set(strip(String(n || '')).split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !NAME_STOP.has(w) && !/^\d+$/.test(w)));
+  // Presentación del producto leída del nombre: formato (barra, polvo, bebida lista…), cantidad (ml, g, unidades) y género.
+  const FORMATS = [
+    ['polvo', /\b(polvo|powder|scoops?|tarro)\b/],
+    ['barra', /\b(barras?|bar|bars)\b/],
+    ['solucion', /\b(solucion oral|jarabe|suspension|gotas|ampollas?|sueros?)\b/],
+    ['solido', /\b(tabletas?|capsulas?|comprimidos?|grageas?|softgels?)\b/],
+    ['gomita', /\b(gomitas?|gummies)\b/],
+    ['bebida', /\b(tetra ?pak|rtd|lista para tomar|bebida|malteada|shake|lata|botella)\b/],
+    ['topico', /\b(crema|gel|locion|unguento|pomada|spray)\b/],
+  ];
+  const FORMAT_NAME = { polvo: 'polvo', barra: 'barra', solucion: 'solución oral', solido: 'tabletas o cápsulas', gomita: 'gomitas', bebida: 'bebida lista', topico: 'uso tópico' };
+  TP.presentationOf = function (name) {
+    const t = strip(String(name || ''));
+    const f = FORMATS.find(([, re]) => re.test(t));
+    const sz = TP.sizeOf(name);
+    const cnt = t.match(/\b(?:x|por|caja(?: de| x)?|pack(?: de| x)?)\s*(\d{1,3})\s*(?:und|unidades|uds|u|barras|sobres|tabletas|capsulas|softgels|gomitas)?\b(?!\s*(?:ml|g|gr|kg|cm|cc|l)\b)/) || t.match(/\b(\d{1,3})\s*(?:unidades|und|uds|barras|sobres|tabletas|capsulas|softgels|gomitas)\b/);
+    const n = cnt ? parseInt(cnt[1], 10) : null;
+    let qty = null;
+    if (sz && (sz.kind === 'vol' || sz.kind === 'wt')) qty = { kind: sz.kind, v: sz.v * (n > 1 ? n : 1), label: (n > 1 ? n + ' × ' : '') + sz.label };
+    else if (n > 1) qty = { kind: 'u', v: n, label: n + ' unidades' };
+    const g = /\b(hombre|caballero|masculino|men|man)\b/.test(t) ? 'hombre' : /\b(mujer|dama|femenin[oa]|women|woman|lady)\b/.test(t) ? 'mujer' : /\b(nin[oa]s?|infantil|kids?|junior|bebe)\b/.test(t) ? 'niño' : /\bunisex\b/.test(t) ? 'unisex' : null;
+    return { format: f ? FORMAT_NAME[f[0]] || f[0] : null, size: sz && (sz.kind === 'dim' || sz.kind === 'bed') ? sz : null, qty, gender: g };
+  };
+  const UNIT_TXT = { vol: '100 ml', wt: '100 g', u: 'unidad' };
+  const unitPrice = (price, q) => (q.kind === 'u' ? price / q.v : (price / q.v) * 100);
+  TP.MIN_MATCH_SHARE = 0.6; // «Muy similar» exige que coincida al menos el 60 % de los atributos (3 de 5)
   TP.similarity = function (cat, a, b) {
+    // 1. EAN: mismo código = mismo producto, sin más preguntas.
+    if (a.ean && b.ean && a.ean === b.ean) return { score: 1, sameTyp: true, sameMat: true, shared: cat.attrs.map((x) => x.name), differ: [], label: 'Mismo producto (EAN)', conf: 'Identificado por EAN', why: ['mismo EAN (' + a.ean + ')'], ean: true, factor: 1 };
+    const pa = TP.presentationOf(a.name), pb = TP.presentationOf(b.name);
+    const out = (reason) => ({ score: 0, excluded: reason, label: 'No comparable', why: [reason], shared: [], differ: [], conf: '' });
+    // 2. Formato y presentación: barra ≠ polvo ≠ bebida lista; líquido (ml) ≠ sólido (g).
+    if (pa.format && pb.format && pa.format !== pb.format) return out('formato distinto (' + pb.format + ' frente a ' + pa.format + ')');
+    if (pa.qty && pb.qty && pa.qty.kind !== pb.qty.kind && pa.qty.kind !== 'u' && pb.qty.kind !== 'u') return out('presentación distinta (' + pb.qty.label + ' frente a ' + pa.qty.label + ')');
+    // 3. Medida o talla (colchones, sábanas, prendas con medida): debe coincidir.
+    if (pa.size && pb.size && pa.size.kind === pb.size.kind && Math.abs(pa.size.v - pb.size.v) / Math.max(pa.size.v, pb.size.v) > 0.15) return out('medida distinta (' + pb.size.label + ' frente a ' + pa.size.label + ')');
+    // 4. Género.
+    if (pa.gender && pb.gender && pa.gender !== pb.gender && pa.gender !== 'unisex' && pb.gender !== 'unisex') return out('género distinto (' + pb.gender + ' frente a ' + pa.gender + ')');
+    // Cantidad distinta (900 g frente a 450 g): comparable por precio por unidad, si la diferencia no pasa de 4 veces.
+    let factor = 1, unit = null;
+    if (pa.qty && pb.qty && pa.qty.kind === pb.qty.kind) {
+      const r = pa.qty.v / pb.qty.v;
+      if (r > 4 || r < 0.25) return out('cantidad muy distinta (' + pb.qty.label + ' frente a ' + pa.qty.label + ')');
+      if (Math.abs(r - 1) > 0.02) { factor = r; unit = UNIT_TXT[pa.qty.kind]; }
+    }
     const sameTyp = a.typ === b.typ;
     const sameMat = a.mat === b.mat;
     const diffs = a.lv.map((v, i) => b.lv[i] - v);
@@ -254,31 +310,55 @@
     const mad = kd.length ? mean(kd.map(Math.abs)) : 2;
     const cover = a.lv.length ? kd.length / a.lv.length : 0;
     let score = (sameTyp ? 0.4 : 0.05) + (sameMat ? 0.15 : 0.04) + 0.45 * (1 - mad / 4) * (0.5 + 0.5 * cover);
-    // Tamaño o presentación: si ambos lo declaran y no coincide (más de 15 % de diferencia), no son equivalentes.
-    const sa = TP.sizeOf(a.name), sb = TP.sizeOf(b.name);
-    const sizeMismatch = !!(sa && sb && sa.kind === sb.kind && Math.abs(sa.v - sb.v) / Math.max(sa.v, sb.v) > 0.15);
-    if (sizeMismatch) score = Math.min(score - 0.25, 0.6);
     // Nombres: palabras en común (sin marcas ni palabras vacías) suben un poco la similitud; no la deciden.
     const ta = tokensOf(a.name), tb = tokensOf(b.name);
     const inter = [...ta].filter((w) => tb.has(w));
     const jac = ta.size && tb.size ? inter.length / (ta.size + tb.size - inter.length) : 0;
     score += 0.05 * jac;
-    const why = [sameTyp ? 'mismo tipo (' + a.typ + ')' : 'tipo distinto', sameMat ? 'mismo material' : 'material distinto', kd.length + ' de ' + a.lv.length + ' atributos con evidencia en ambos' + (kd.length ? ', diferencia media ' + mad.toFixed(1) + ' niveles' : ''), sa && sb ? (sizeMismatch ? 'tamaño distinto (' + sa.label + ' frente a ' + sb.label + ')' : sa.kind === sb.kind ? 'mismo tamaño (' + sa.label + ')' : null) : null, inter.length ? 'nombres comparten: ' + inter.slice(0, 4).join(', ') : null].filter(Boolean);
     const shared = cat.attrs.filter((_, i) => known[i] && diffs[i] === 0).map((x) => x.name);
     const differ = cat.attrs.map((x, i) => ({ attr: x, d: diffs[i] })).filter((x, i) => known[i] && Math.abs(x.d) >= 1);
+    // «Muy similar» exige un mínimo de atributos coincidentes y, si el producto declara medida o presentación, que ambos la declaren.
+    const matchShare = cat.attrs.length ? shared.length / cat.attrs.length : 0;
+    const oneSided = !!(pa.size || pa.qty) !== !!(pb.size || pb.qty);
+    if (matchShare < TP.MIN_MATCH_SHARE || oneSided || factor !== 1) score = Math.min(score, 0.84);
+    const sizeTxt = pa.size && pb.size ? 'misma medida (' + pa.size.label + ')' : pa.qty && pb.qty ? (factor === 1 ? 'misma cantidad (' + pa.qty.label + ')' : 'cantidad distinta (' + pb.qty.label + ' frente a ' + pa.qty.label + '): se compara por precio por ' + unit) : oneSided ? 'medida o presentación declarada solo en uno de los dos' : null;
+    const why = [sameTyp ? 'mismo tipo (' + a.typ + ')' : 'tipo distinto', sameMat ? 'mismo material' : 'material distinto', shared.length + ' de ' + cat.attrs.length + ' atributos coinciden' + (kd.length ? ' (' + kd.length + ' con evidencia en ambos)' : ''), pa.format && pb.format ? 'mismo formato (' + pa.format + ')' : null, sizeTxt, pa.gender && pb.gender ? 'mismo género' : null, inter.length ? 'nombres comparten: ' + inter.slice(0, 4).join(', ') : null].filter(Boolean);
     const label = score >= 0.85 ? 'Muy similar' : score >= 0.72 ? 'Similar' : 'Parcial';
     let conf = 'Clasificación con evidencia completa';
     if (!b.hasDesc && !b.matPublic) conf = 'Atributos inferidos solo de imagen';
-    else if (!b.hasDesc || !b.matPublic) conf = 'Evidencia parcial: revisar';
-    return { score, sameTyp, sameMat, shared, differ, label, conf, why, sizeMismatch };
+    else if (!b.hasDesc || !b.matPublic || cover < TP.MIN_MATCH_SHARE) conf = 'Evidencia parcial: revisar';
+    return { score, sameTyp, sameMat, shared, differ, label, conf, why, factor, unit, matchShare, sizeMismatch: false };
   };
+  // Rango de precio admitido frente a la mediana de los candidatos: fuera de él, el comparable se descarta (otra gama o error de lectura).
+  TP.PRICE_RANGE = [0.4, 2.5];
+  TP.SIM_MIN = 0.7;
+  // ÚNICA fuente de comparables: la usan la ficha, el Pricing Advisor, el Overview, Producto vs. producto y el Copiloto.
+  // Devuelve los comparables usados (con c.price = precio regular a la cantidad del producto propio) y, en .dropped, los descartados con su motivo.
   TP.comparablesFor = function (cat, p, pool, compDec, opts) {
     const lim = (opts && opts.limit) || 5;
-    return pool
-      .map((q) => ({ q, s: TP.similarity(cat, p, q), key: p.id + '>' + q.id }))
-      .filter((x) => x.s.score >= 0.7 && compDec[x.key] !== 'reject')
-      .sort((a, b) => b.s.score - a.s.score || a.q.id.localeCompare(b.q.id))
-      .slice(0, lim);
+    const dropped = [];
+    const cand = [];
+    const pt = tokensOf(p.name);
+    pool.forEach((q) => {
+      const s = TP.similarity(cat, p, q), key = p.id + '>' + q.id;
+      // descartes por presentación: se listan los que parecían candidatos (mismo tipo o nombre en común), para trazabilidad
+      if (s.excluded) { if (q.typ === p.typ || [...tokensOf(q.name)].some((w) => pt.has(w))) dropped.push({ q, s, key, why: s.excluded }); return; }
+      if (s.score < TP.SIM_MIN) return;
+      if (compDec && compDec[key] === 'reject') { dropped.push({ q, s, key, why: 'excluido por el usuario', user: true }); return; }
+      cand.push({ q, s, key, price: q.list * (s.factor || 1), promo: !!q.promoPrice });
+    });
+    cand.sort((a, b) => b.s.score - a.s.score || a.q.id.localeCompare(b.q.id));
+    const top = cand.slice(0, lim + 3);
+    // referencia: mediana de los candidatos; con menos de 3, el precio del propio producto (si existe) con un rango más amplio
+    const ref = top.length >= 3 ? median(top.map((c) => c.price)) : p.list > 1 ? p.list : null;
+    const [lo, hi] = top.length >= 3 ? TP.PRICE_RANGE : [1 / 3, 3];
+    const used = [];
+    top.forEach((c) => {
+      if (ref && (c.price < ref * lo || c.price > ref * hi)) dropped.push({ ...c, why: 'precio fuera de rango (' + TP.pct(c.price / ref - 1, 0) + ' frente a la mediana de candidatos)' });
+      else if (used.length < lim) used.push(c);
+    });
+    used.dropped = dropped.slice(0, 12);
+    return used;
   };
 
   /* ---------- franjas ---------- */
@@ -292,11 +372,16 @@
   TP.bandOf = (price, b) => (price < b.c1 ? 0 : price < b.c2 ? 1 : 2);
 
   /* ---------- diagnóstico por producto ---------- */
+  // Todas las cifras de comparables salen de la misma lista (comps): conteo, mediana, rango P25–P75 y brecha.
+  // Se reproducen a mano con las filas visibles (c.price = precio regular del comparable, ajustado a la cantidad del producto propio).
   TP.diagnose = function (cat, model, p, comps, policy, mk) {
-    const out = { p, comps };
-    let cm = comps.length ? median(comps.map((c) => c.q.list)) : NaN;
-    out.compMedian = cm;
-    out.gapComp = comps.length >= 2 ? p.list / cm - 1 : NaN;
+    const out = { p, comps, dropped: comps.dropped || [] };
+    const prices = comps.map((c) => c.price != null ? c.price : c.q.list);
+    out.nComps = comps.length;
+    out.compMedian = prices.length ? median(prices) : NaN;
+    out.compRange = prices.length >= 3 ? [quantile(prices, 0.25), quantile(prices, 0.75)] : null;
+    out.gapComp = prices.length >= 2 ? p.list / out.compMedian - 1 : NaN;
+    out.promoShare = comps.length ? comps.filter((c) => c.promo).length / comps.length : 0;
     if (model && model.ok) {
       const pr = model.predict(p.lv);
       Object.assign(out, pr);
@@ -308,23 +393,29 @@
     else if (out.pos === 'above') { out.action = 'down'; out.evidence = agreeDown ? 'consistente' : 'mixta'; }
     else if (out.pos === 'in') { out.action = 'keep'; out.evidence = 'consistente'; }
     else {
-      // Sin modelo: solo se sugiere un cambio con al menos 3 comparables cercanos y si el precio queda fuera de su rango central (P25–P75).
-      const close = comps.filter((c) => c.s.score >= 0.75).map((c) => c.q.list);
-      out.compRange = close.length >= 3 ? [quantile(close, 0.25), quantile(close, 0.75)] : null;
+      // Sin modelo: solo se sugiere un cambio con al menos 3 comparables y si el precio queda fuera de su rango central (P25–P75).
       if (!out.compRange) out.action = 'keep';
       else out.action = p.list < out.compRange[0] * 0.97 ? 'up' : p.list > out.compRange[1] * 1.03 ? 'down' : 'keep';
-      if (out.compRange) { out.compMedian = cm = median(close); out.gapComp = p.list / cm - 1; }
       out.evidence = out.compRange ? 'solo comparables' : 'insuficiente';
     }
+    // posición frente a los comparables (rango P25–P75 de la misma lista): sirve cuando no hay banda del modelo
+    out.side = out.compRange ? (p.list < out.compRange[0] ? 'below' : p.list > out.compRange[1] ? 'above' : 'in') : 'na';
+    // la brecha de referencia es una sola: la del modelo si existe, si no la de la mediana de comparables
+    out.ref = isFinite(out.gap) ? 'modelo' : isFinite(out.gapComp) ? 'mediana' : null;
+    out.refGap = isFinite(out.gap) ? out.gap : out.gapComp;
+    out.refPrice = isFinite(out.est) ? out.est : out.compMedian;
     const mc = policy.maxChange;
+    const cm = out.compMedian;
     const stepOf = policy.rounding === 'multiplo' ? mk.step : mk.id === 'CO' || mk.id === 'CL' ? 1000 : mk.id === 'MX' ? 10 : 1;
     if (out.action === 'up') { out.scenario = TP.roundPrice(Math.min(isFinite(out.est) ? out.est : cm, p.list * (1 + mc)), mk, policy.rounding); if (!(out.scenario > p.list)) out.scenario = TP.roundPrice(p.list + stepOf, mk, policy.rounding); }
     else if (out.action === 'down') { out.scenario = TP.roundPrice(Math.max(isFinite(out.est) ? out.est : cm, p.list * (1 - mc)), mk, policy.rounding); if (!(out.scenario < p.list)) out.scenario = TP.roundPrice(p.list - stepOf, mk, policy.rounding); }
     else out.scenario = p.list;
     if (out.action !== 'keep' && Math.abs(out.scenario / p.list - 1) < 0.01) { out.action = 'keep'; out.scenario = p.list; }
-    out.floor = policy.useCost && p.cost != null ? TP.roundPrice(p.cost / (1 - policy.minMargin), mk, policy.rounding) : null;
-    if (out.floor && out.scenario < out.floor) out.scenario = out.floor;
-    const mag = isFinite(out.gap) ? Math.abs(out.gap) : isFinite(out.gapComp) ? Math.abs(out.gapComp) * 0.6 : 0;
+    // Piso de margen: precio mínimo exacto y su versión redondeada HACIA ARRIBA; ningún precio sugerido queda por debajo.
+    out.floorRaw = policy.useCost && p.cost > 0 && policy.minMargin < 1 ? p.cost / (1 - policy.minMargin) : null;
+    out.floor = out.floorRaw ? TP.roundUp(out.floorRaw, mk, policy.rounding) : null;
+    if (out.floor && out.action !== 'keep' && out.scenario < out.floorRaw) out.scenario = out.floor;
+    const mag = isFinite(out.refGap) ? Math.abs(out.refGap) * (out.ref === 'modelo' ? 1 : 0.6) : 0;
     out.priority = out.action === 'keep' ? 0 : mag * (out.evidence === 'consistente' ? 1 : 0.55);
     return out;
   };

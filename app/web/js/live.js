@@ -5,7 +5,7 @@
   const { useState, useEffect, useRef } = React;
   const TP = window.TP;
   const L = (TP.live = {});
-  const COLLS = ['ws', 'stores', 'catalog', 'cats', 'labelmap', 'cls', 'fixes', 'approvals', 'studies', 'priv', 'sales', 'drafts', 'history'];
+  const COLLS = ['ws', 'stores', 'catalog', 'cats', 'labelmap', 'cls', 'fixes', 'approvals', 'studies', 'priv', 'sales', 'drafts', 'history', 'excl'];
   L.CHUNK = 150;
   L.org = null; L.uid = null; L.role = null;
   L.onUnauth = () => {};

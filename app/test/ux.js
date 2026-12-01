@@ -73,6 +73,16 @@ async function audit(page) {
   await page.click('.side >> text=Pricing Advisor'); await page.waitForSelector('.tour-card', { timeout: 8000 }); await page.keyboard.press('Escape'); await sleep(300);
   await page.waitForSelector('.advgrid tbody tr'); await page.click('.advgrid tbody tr >> nth=0'); await page.waitForSelector('.decision');
   await all('5-advisor');
+  // Estado sin banda del modelo (como en los catálogos reales del 24/11): mismo análisis con el modelo forzado a abstenerse
+  const tok = await page.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith('tita-quick-'))?.[1]);
+  const c2 = await b.newContext({ viewport: { width: 1440, height: 900 } });
+  await c2.addInitScript(() => { for (const k of ['overview', 'market', 'advisor']) localStorage.setItem('tita-tour-' + k, '1'); const t = setInterval(() => { if (window.TP && window.TP.fitModel) { window.TP.minSample = () => 100000; clearInterval(t); } }, 2); });
+  const p2 = await c2.newPage(); p2.setDefaultTimeout(30000); p2.on('pageerror', (e) => errs.push(e.message));
+  await p2.goto('http://localhost:4320/?analisis=' + tok); await p2.waitForSelector('text=Sin banda calculada');
+  for (const [v, w, h] of VIEWS) { await p2.setViewportSize({ width: w, height: h }); await sleep(250); await record(p2, '6-sin-modelo', v); }
+  await p2.setViewportSize({ width: 1440, height: 900 });
+  await p2.click('.side >> text=Pricing Advisor'); await p2.waitForSelector('.advgrid tbody tr'); await p2.click('.advgrid tbody tr >> nth=0'); await p2.waitForSelector('.decision');
+  for (const [v, w, h] of VIEWS) { await p2.setViewportSize({ width: w, height: h }); await sleep(250); await record(p2, '7-advisor-sin-modelo', v); }
   console.log(JSON.stringify(results.map((r) => ({ pantalla: r.screen, vista: r.view, desborde: r.overflow, sinNombre: r.unnamed.length, sinAlt: r.noAlt, bajoContraste: r.lowContrast.length, ejemplos: [...r.unnamed.slice(0, 2), ...r.lowContrast.slice(0, 3)] }))));
   console.log('errores de página: ' + errs.length + (errs.length ? ' · ' + errs[0] : ''));
   await b.close(); srv.kill(); stores.forEach((s) => s.close()); api.close(); await pg.stop(); process.exit(0);

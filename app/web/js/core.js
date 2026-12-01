@@ -36,6 +36,8 @@
   A.viewPool = (E, f, catId) => (E.pool[catId] || []).filter((p) => f.brands.includes(p.brand) && (f.mat === 'all' || p.mat === f.mat) && (f.typ === 'all' || p.typ === f.typ));
   A.viewOwn = (E, f, catId) => (E.own[catId] || []).filter((p) => (f.mat === 'all' || p.mat === f.mat) && (f.typ === 'all' || p.typ === f.typ));
   A.indexVsMarket = (E, catId) => { const o = E.own[catId].map((p) => p.list), m = E.pool[catId].map((p) => p.list); return o.length && m.length ? TP.median(o) / TP.median(m) : NaN; };
+  // Motivo único de «sin modelo»: el mismo texto en la ficha, en «Calidad del modelo», en el Overview y en el Copiloto.
+  A.modelReason = (m) => (m.reason === 'muestra' ? `Muestra insuficiente: hay ${m.n} productos comparables y, con ${m.k} atributos, se necesitan ${m.need}.` : m.reason === 'calidad' ? `Validación insuficiente: con ${m.n} productos, el modelo explica ${Math.round(Math.max(0, m.r2cv || 0) * 100)} % del precio fuera de muestra y el mínimo es 50 %.` : m.reason === 'sin-atributos' ? 'No hay atributos activos.' : 'Sin modelo.');
   A.POS = { below: { t: 'Por debajo de su banda', tone: 'up' }, above: { t: 'Por encima de su banda', tone: 'down' }, in: { t: 'Dentro de su banda', tone: 'ok' }, na: { t: 'Sin estimación del modelo', tone: 'neutral' } };
   A.ACTION = { up: 'Evaluar incremento', down: 'Revisar posible sobreprecio', keep: 'Mantener' };
 
@@ -101,9 +103,9 @@
     prio = prio.slice(0, 7);
     const promoHeavy = E.cfg.comps.map((b) => { const ps = E.cats.flatMap((c) => E.pool[c.id].filter((p) => p.brand === b)); return { b, n: ps.length, s: ps.length ? ps.filter((p) => p.promo || p.tagList).length / ps.length : 0 }; }).filter((x) => x.n >= 8 && x.s >= 0.35);
     const alerts = [];
-    E.cats.filter((c) => !E.model[c.id].ok).forEach((c) => alerts.push({ tone: 'warn', t: `${c.name}: sin estimación de precio`, d: `${E.model[c.id].n} productos comparables; el modelo necesita ${E.model[c.id].need}. Revisa equivalencias o agrega competidores.`, a: () => go('market', { cat: c.id, sub: 'homolog' }), al: 'Revisar equivalencias' }));
+    E.cats.filter((c) => !E.model[c.id].ok).forEach((c) => alerts.push({ tone: 'warn', t: `${c.name}: sin banda calculada`, d: A.modelReason(E.model[c.id]) + ' Las sugerencias usan la mediana de comparables homologados.', a: () => go('market', { cat: c.id, sub: 'homolog' }), al: 'Revisar equivalencias' }));
     if (E.pendingMaps) alerts.push({ tone: 'info', t: `${E.pendingMaps} equivalencias de categoría esperan tu revisión`, d: 'La IA propuso segmentar categorías mixtas y descartar algunas con nombre parecido. Ya se usan en el análisis; confírmalas.', a: () => go('market', { sub: 'homolog' }), al: 'Revisar' });
-    promoHeavy.forEach((x) => alerts.push({ tone: 'info', t: `${A.brandName(E, x.b)} tiene ${Math.round(x.s * 100)} % de su oferta en promoción`, d: 'Comparamos su precio de venta actual (con el descuento), no el precio tachado: un descuento permanente es su precio real.', a: () => go('market', { sub: 'escalera', priceType: 'promo' }), al: 'Ver escalera' }));
+    promoHeavy.forEach((x) => alerts.push({ tone: 'info', t: `${A.brandName(E, x.b)} tiene ${Math.round(x.s * 100)} % de su oferta en promoción`, d: E.D.basis === 'sale' ? 'Esta cuenta compara el precio de venta actual (con el descuento).' : 'La mediana usa su precio regular (el tachado); el precio promocional queda marcado en cada comparable y se puede ver en la escalera de precios.', a: () => go('market', { sub: 'escalera', priceType: 'promo' }), al: 'Ver escalera' }));
     const recent = Object.entries(E.ws ? E.ws.history || {} : {}).flatMap(([sid, h]) => (h.changes || []).filter((x) => Date.now() - new Date(x.at).getTime() < 7 * 864e5).map((x) => ({ ...x, sid })));
     if (recent.length) { const up = recent.filter((x) => x.to > x.from).length; alerts.unshift({ tone: 'info', t: recent.length + ' cambios de precio de la competencia en los últimos 7 días', d: up + ' subidas y ' + (recent.length - up) + ' bajadas en ' + new Set(recent.map((x) => x.sid)).size + ' tiendas, detectadas en la actualización diaria.', a: () => go('market', { sub: 'escalera' }), al: 'Ver escalera' }); }
     if (!E.hasCost && E.P && E.P.priv) alerts.push({ tone: 'info', t: 'Sin costos cargados', d: 'Sin costos no calculamos el precio mínimo rentable ni el margen de cada escenario.', a: () => go(E.P.config ? 'data' : 'privados', { sub: 'privados' }), al: 'Cargar costos' });
@@ -115,7 +117,11 @@
     const ex = E.D.excluded || {};
     if (ex.bundle || ex.gift) alerts.push({ tone: 'info', t: 'Comparamos productos sueltos al precio de venta actual', d: [ex.bundle ? ex.bundle + ' combos o sets' : '', ex.gift ? ex.gift + ' obsequios o precios simbólicos' : ''].filter(Boolean).join(' y ') + ' quedaron fuera para no comparar paquetes contra productos individuales.' });
     if (E.D.pending && E.P && E.P.config) alerts.unshift({ tone: 'info', t: E.D.pending + ' productos importados sin clasificar', d: 'El análisis usa solo productos clasificados. Clasifica más lotes para ampliar la cobertura.', a: () => go('data', { sub: 'clasificacion' }), al: 'Clasificar' });
-    const start = { competitividad: ['Revisa los productos por encima de su banda y la escalera de precios', 'market', { sub: 'escalera' }], rentabilidad: ['Empieza por los productos por debajo de su banda con evidencia consistente', 'advisor', { pos: 'below' }], lanzamientos: ['Simula el precio de tu próximo producto con comparables reales', 'launch', {}], promociones: ['Simula escenarios de descuento con su efecto en margen', 'promo', {}] }[obj];
+    // Sin banda del modelo en ninguna categoría: no se muestran indicadores ni llamados que dependan de bandas.
+    const noBand = !E.cats.some((c) => E.model[c.id].ok);
+    const reasons = [...new Set(E.cats.filter((c) => !E.model[c.id].ok).map((c) => c.name + ': ' + A.modelReason(E.model[c.id])))];
+    const usedIds = new Set(E.allDiag.flatMap((d) => d.comps.map((c) => c.q.id)));
+    const start = { competitividad: noBand ? ['Revisa los productos más alejados de la mediana de sus comparables', 'advisor', {}] : ['Revisa los productos por encima de su banda y la escalera de precios', 'market', { sub: 'escalera' }], rentabilidad: noBand ? ['Empieza por los productos bajo el rango de sus comparables', 'advisor', { pos: 'below' }] : ['Empieza por los productos por debajo de su banda con evidencia consistente', 'advisor', { pos: 'below' }], lanzamientos: ['Simula el precio de tu próximo producto con comparables reales', 'launch', {}], promociones: ['Simula escenarios de descuento con su efecto en margen', 'promo', {}] }[obj];
     return html`<div className="page">
       <header className="ph"><div><div className="eyebrow">Overview</div><h1>¿Qué está pasando con tus precios?</h1><p>${E.D.brandById.own.name} frente a ${E.cfg.comps.length} competidores en ${E.cats.length} categorías · ${TP.MARKETS[E.cfg.market].name}, ${E.mk.currency}</p></div>
         <button className="startcard" type="button" onClick=${() => go(start[1], start[2])}><span className="eyebrow">Tu prioridad: ${A.OBJECTIVES.find((o) => o.v === obj).l}</span><b>${start[0]}</b><${Icon} n="arrow" /></button></header>
@@ -124,25 +130,26 @@
         <div className="kpis compact">
           <div className="kpi"><span>Tu catálogo</span><b>${(E.cfg.ownDiag && E.cfg.ownDiag.priced) || E.D.products.filter((p) => p.brand === 'own').length}</b><em>${E.cfg.ownDiag ? (E.cfg.ownDiag.methodLabel || '') + (E.cfg.ownDiag.currency ? ' · ' + E.cfg.ownDiag.currency : '') : 'productos con precio'}</em></div>
           <div className="kpi"><span>Competidores en el análisis <${TP.guide.Help} k="o_comps" /></span><b>${cps.filter((c) => c.include).length || E.cfg.comps.length}<small>/${cps.length || E.cfg.comps.length}</small></b><em>${cps.length ? cps.filter((c) => !c.include).length + ' como referencia o pendientes' : 'confirmados'}</em></div>
-          <div className="kpi"><span>Productos comparables <${TP.guide.Help} k="o_comparables" /></span><b>${E.cats.reduce((n, c) => n + (E.pool[c.id] || []).length, 0)}</b><em>de la competencia, en ${E.cats.length} categorías</em></div>
-          <div className="kpi"><span>Categorías con modelo <${TP.guide.Help} k="o_model" /></span><b>${E.cats.filter((c) => E.model[c.id].ok).length}<small>/${E.cats.length}</small></b><em>las demás usan solo comparables directos</em></div>
+          <div className="kpi"><span>Productos comparables <${TP.guide.Help} k="o_comparables" /></span><b>${usedIds.size}</b><em>usados en las fichas, de ${E.cats.reduce((n, c) => n + (E.pool[c.id] || []).length, 0)} productos de la competencia homologados en ${E.cats.length} categorías</em></div>
+          <div className="kpi"><span>Categorías con modelo <${TP.guide.Help} k="o_model" /></span><b>${E.cats.filter((c) => E.model[c.id].ok).length}<small>/${E.cats.length}</small></b><em>${noBand ? 'ninguna tiene banda: se usa la mediana de comparables' : 'las demás usan la mediana de comparables'}</em></div>
         </div>
         ${cps.length ? html`<details className="manual"><summary>Ver competidores, cómo los clasificamos y su evidencia</summary><${TP.onboard.CompetitorBoard} comps=${cps} org=${TP.live.org} canRetry=${String(TP.live.org || '').startsWith('q-') && !(E.P && E.P.guest === false && !E.P.tita)} onRetried=${() => location.reload()} /></details>` : null}
         ${E.cfg.ownDiag ? html`<details className="manual"><summary>Ver diagnóstico de conexión de tu tienda</summary><${TP.onboard.ConnectionDiagnosis} d=${E.cfg.ownDiag} title=${E.D.brandById.own.name} /></details>` : null}
       </section>` : null}
       <div className="kpis" data-tour="kpis">
-        <div className="kpi"><span>Portafolio con precio estimado <${TP.guide.Help} k="o_estimated" /></span><b>${valid.length}<small>/${E.allDiag.length}</small></b><em>${Math.round((valid.length / Math.max(1, E.allDiag.length)) * 100)} % del catálogo analizado</em></div>
+        ${noBand ? html`<div className="kpi nob"><span>Banda de precio por atributos</span><b className="sm-b">Sin banda calculada</b><em>${reasons.slice(0, 2).join(' · ')}${reasons.length > 2 ? ' · …' : ''}</em></div>` : html`<div className="kpi"><span>Portafolio con precio estimado <${TP.guide.Help} k="o_estimated" /></span><b>${valid.length}<small>/${E.allDiag.length}</small></b><em>${Math.round((valid.length / Math.max(1, E.allDiag.length)) * 100)} % del catálogo analizado</em></div>`}
         <div className="kpi"><span>Índice de precio vs. mercado <${TP.guide.Help} k="o_index" /></span><b>${isFinite(idx) ? Math.round(idx * 100) : '—'}</b><em>100 = mediana de la competencia (mediana entre categorías)</em></div>
-        <div className="kpi"><span>Por debajo de su banda <${TP.guide.Help} k="o_below" /></span><b className="t-up">${below.length}</b><em>posible margen sin cambiar el producto</em></div>
-        <div className="kpi"><span>Por encima de su banda <${TP.guide.Help} k="o_above" /></span><b className="t-down">${above.length}</b><em>revisar precio o comunicar valor</em></div>
+        ${noBand ? html`<div className="kpi"><span>Bajo el rango de sus comparables</span><b className="t-up">${E.allDiag.filter((d) => d.side === 'below').length}</b><em>precio menor que el P25 de sus comparables; ${E.allDiag.filter((d) => d.side === 'na').length} productos tienen menos de 3 comparables</em></div>
+        <div className="kpi"><span>Sobre el rango de sus comparables</span><b className="t-down">${E.allDiag.filter((d) => d.side === 'above').length}</b><em>precio mayor que el P75 de sus comparables</em></div>` : html`<div className="kpi"><span>Por debajo de su banda <${TP.guide.Help} k="o_below" /></span><b className="t-up">${below.length}</b><em>posible margen sin cambiar el producto</em></div>
+        <div className="kpi"><span>Por encima de su banda <${TP.guide.Help} k="o_above" /></span><b className="t-down">${above.length}</b><em>revisar precio o comunicar valor</em></div>`}
         <div className="kpi"><span>Espacios competitivos <${TP.guide.Help} k="o_ws" /></span><b>${ws}</b><em>tipología × franja con poca oferta propia</em></div>
       </div>
       <div className="grid-main">
         <section className="panel" data-tour="decisions"><div className="ptitle"><h2>Decisiones para evaluar primero</h2><button className="linkbtn" type="button" onClick=${() => go('advisor', {})}>Ver todas</button></div>
-          ${prio.length ? html`<div className="tw"><table className="tbl"><thead><tr><th>Producto</th><th className="num">Precio actual</th><th className="num">Estimado</th><th className="num">Brecha <${TP.guide.Help} k="t_gap" /></th><th>Evidencia <${TP.guide.Help} k="t_evidence" /></th><th>Sugerencia <${TP.guide.Help} k="t_action" /></th></tr></thead><tbody>
-            ${prio.map((d) => html`<tr key=${d.p.id} className="click" tabIndex="0" onClick=${() => openProduct(d.cat.id, d.p.id)} onKeyDown=${(e) => e.key === 'Enter' && openProduct(d.cat.id, d.p.id)}><td><div className="pcell"><${Thumb} p=${d.p} size=${34} /><div><b>${d.p.name}</b><small>${d.cat.short} · ${d.p.mat}</small></div></div></td><td className="num">${TP.fmt(d.p.list, mk)}</td><td className="num">${d.est ? TP.fmt(d.est, mk) : '—'}</td><td className=${'num ' + (d.gap < 0 ? 't-up' : 't-down')}>${TP.pct(d.gap)}</td><td><${Badge} tone=${d.evidence === 'consistente' ? 'ok' : 'warn'}>${d.evidence}<//></td><td>${A.ACTION[d.action]}</td></tr>`)}
-          </tbody></table></div>` : html`<${Empty} title="Sin decisiones pendientes">Todos los productos con estimación están dentro de su banda.<//>`}
-          <p className="foot">Brecha = precio actual frente al precio estimado por atributos. No es disposición a pagar ni precio óptimo: es lo que cobra el mercado por atributos similares.</p>
+          ${prio.length ? html`<div className="tw"><table className="tbl"><thead><tr><th>Producto</th><th className="num">Precio actual</th><th className="num">${noBand ? 'Mediana comp.' : 'Referencia'}</th><th className="num">Comp.</th><th className="num">Brecha <${TP.guide.Help} k="t_gap" /></th><th>Evidencia <${TP.guide.Help} k="t_evidence" /></th><th>Sugerencia <${TP.guide.Help} k="t_action" /></th></tr></thead><tbody>
+            ${prio.map((d) => html`<tr key=${d.p.id} className="click" tabIndex="0" onClick=${() => openProduct(d.cat.id, d.p.id)} onKeyDown=${(e) => e.key === 'Enter' && openProduct(d.cat.id, d.p.id)}><td><div className="pcell"><${Thumb} p=${d.p} size=${34} /><div><b>${d.p.name}</b><small>${d.cat.short} · ${d.p.mat}</small></div></div></td><td className="num">${TP.fmt(d.p.list, mk)}</td><td className="num">${isFinite(d.refPrice) ? TP.fmt(d.refPrice, mk) : '—'}</td><td className="num">${d.nComps}</td><td className=${'num ' + (d.refGap < 0 ? 't-up' : 't-down')}>${TP.pct(d.refGap)}${d.ref === 'mediana' ? '*' : ''}</td><td><${Badge} tone=${d.evidence === 'consistente' ? 'ok' : 'warn'}>${d.evidence}<//></td><td>${A.ACTION[d.action]}</td></tr>`)}
+          </tbody></table></div>` : html`<${Empty} title="Sin decisiones pendientes">${noBand ? 'Ningún producto queda fuera del rango P25–P75 de al menos 3 comparables.' : 'Todos los productos con estimación están dentro de su banda.'}<//>`}
+          <p className="foot">${noBand ? '* Brecha = precio actual ÷ mediana de los comparables que lista la ficha − 1. Es la misma cifra en la ficha, el Pricing Advisor y el Copiloto.' : 'Brecha = precio actual frente al precio estimado por atributos (* mediana de comparables cuando la categoría no tiene modelo). No es disposición a pagar ni precio óptimo.'}</p>
         </section>
         <section className="panel" data-tour="alerts"><div className="ptitle"><h2>Alertas</h2></div>
           ${alerts.length ? null : html`<p className="muted sm">Sin alertas por ahora.</p>`}<ul className="alerts">${alerts.map((a, i) => html`<li key=${i} className=${'al-' + a.tone}><${Icon} n=${a.tone === 'warn' ? 'alert' : 'info'} /><div><b>${a.t}</b><p>${a.d}</p>${a.a ? html`<button className="linkbtn" type="button" onClick=${a.a}>${a.al}</button>` : null}</div></li>`)}</ul></section>
@@ -302,10 +309,12 @@
     const p = own.find((x) => x.id === selId);
     if (!p) return html`<${Empty} title="Sin productos propios en este filtro">Cambia tipología o material.<//>`;
     const list = own.filter((x) => !q || TP.strip(x.name).includes(TP.strip(q)));
-    const all = pool.map((qq) => ({ q: qq, s: TP.similarity(cat, p, qq), key: p.id + '>' + qq.id })).filter((x) => x.s.score >= 0.7).sort((a, b) => b.s.score - a.s.score).slice(0, 8);
+    // Misma lista que la ficha del Pricing Advisor (E.diag): mismo conteo, misma mediana, mismas exclusiones.
+    const dg = (E.diag[f.cat] || []).find((x) => x.p.id === p.id) || { comps: [], dropped: [], compMedian: NaN };
+    const all = [...dg.comps, ...dg.dropped.filter((x) => x.user)];
     const shown = all.filter((x) => showRej || dec.comp[x.key] !== 'reject');
-    const acc = all.filter((x) => dec.comp[x.key] !== 'reject');
-    const med = acc.length ? TP.median(acc.map((x) => x.q.list)) : NaN;
+    const acc = dg.comps;
+    const med = dg.compMedian;
     const setD = (k, v) => setDec({ ...dec, comp: { ...dec.comp, [k]: dec.comp[k] === v ? undefined : v } });
     const explain = (x) => {
       const s = x.s, parts = [];
@@ -316,7 +325,7 @@
       let t = parts.join(', ') + '.';
       if (up.length) t += ` El comparable tiene mejor ${up.map((d) => d.attr.name.toLowerCase() + ' (+' + d.d + ')').join(', ')}.`;
       if (dn.length) t += ` Tu producto supera en ${dn.map((d) => d.attr.name.toLowerCase() + ' (' + d.d + ')').join(', ')}.`;
-      t += ` Su precio de lista es ${TP.pct(x.q.list / p.list - 1)} frente al tuyo.`;
+      t += ` Su precio regular es ${TP.pct(x.q.list / p.list - 1)} frente al tuyo${x.s.factor && x.s.factor !== 1 ? ' (ajustado por cantidad: ' + TP.fmt(x.price, E.mk) + ')' : ''}.`;
       return t;
     };
     return html`<div className="pvp">
@@ -324,7 +333,7 @@
         <ul>${list.map((x) => html`<li key=${x.id}><button type="button" className=${x.id === selId ? 'on' : ''} onClick=${() => setFocus(x.id)}><${Thumb} p=${x} size=${34} /><span><b>${x.name}</b><small>${x.mat} · ${TP.fmt(x.list, E.mk)}</small></span></button></li>`)}</ul></aside>
       <div className="pdetail">
         <div className="pcard own"><${Thumb} p=${p} size=${92} /><div className="pinfo"><span className="eyebrow">Tu producto</span><h3>${p.name}</h3><div className="muted">${p.typ} · ${p.mat} · ${p.color}${p.collection ? ' · ' + p.collection : ''}${p.url ? html` · <a href=${p.url} target="_blank" rel="noopener noreferrer">ver en la tienda</a>` : null}</div>${p.ev ? html`<div className="sm muted">Evidencia: «${p.ev}»</div>` : null}<div className="price">${TP.fmt(p.list, E.mk)}${p.promo ? html` <span className="muted">promoción ${TP.fmt(p.promo, E.mk)}</span>` : p.tagList ? html` <span className="muted">antes ${TP.fmt(p.tagList, E.mk)}</span>` : null}</div>
-          <div className="lvls">${cat.attrs.map((a, i) => html`<span key=${a.id} title=${a.levels[p.lv[i] - 1]}><em>${a.name}</em><i className="pips">${[1, 2, 3, 4, 5].map((k) => html`<b key=${k} className=${k <= p.lv[i] ? 'on' : ''}></b>`)}</i></span>`)}</div></div>
+          <div className="lvls">${cat.attrs.map((a, i) => html`<span key=${a.id} className=${p.lvRaw && !(p.lvRaw[i] >= 1) ? 'doubt' : ''} title=${(p.lvRaw && !(p.lvRaw[i] >= 1) ? 'Atributo dudoso: sin evidencia en la ficha, se usó la mediana de la categoría. ' : '') + a.levels[p.lv[i] - 1]}><em>${a.name}${p.lvRaw && !(p.lvRaw[i] >= 1) ? ' · por confirmar' : ''}</em><i className="pips">${[1, 2, 3, 4, 5].map((k) => html`<b key=${k} className=${k <= p.lv[i] ? 'on' : ''}></b>`)}</i></span>`)}</div></div>
           <div className="pstat"><span>Mediana de comparables aceptados</span><b>${TP.fmt(med, E.mk)}</b><em>${isFinite(med) ? 'Tu precio está ' + TP.pct(p.list / med - 1) + ' frente a ellos' : 'Sin comparables suficientes'}</em></div></div>
         <div className="ptitle"><h2>Comparables propuestos por IA (${acc.length})</h2><label className="tgl" htmlFor="pvp-rej"><input id="pvp-rej" type="checkbox" checked=${showRej} onChange=${(e) => setShowRej(e.target.checked)} />Mostrar descartados</label></div>
         ${shown.length ? html`<div className="comps">${shown.map((x) => { const d = dec.comp[x.key]; return html`<article key=${x.key} className=${'comp ' + (d === 'reject' ? 'off' : '')}>
@@ -349,13 +358,18 @@
     const pts = [...pool.map((p) => ({ p, x: A.score(cat, p), y: A.priceOf(p, f.priceType), g: cls[p.brand] != null ? cls[p.brand] : 1, own: false, brandName: A.brandName(E, p.brand) })), ...own.map((p) => ({ p, x: A.score(cat, p), y: A.priceOf(p, f.priceType), own: true }))];
     const so = TP.mean(own.map((p) => A.score(cat, p))), sm = TP.mean(pool.map((p) => A.score(cat, p)));
     const all = E.D.products.filter((p) => p.brand === 'own' && p.cat === f.cat);
-    const pend = all.filter((p) => p.conf === 'baja' || p.imputed >= 2).length;
+    const pendL = all.filter((p) => p.conf === 'baja' || p.imputed >= 2);
+    const pend = pendL.length;
+    const [rev, setRev] = useState(false);
+    // atributos dudosos de un producto: sin evidencia en la ficha (imputados) o calificados con confianza baja
+    const doubt = (p) => cat.attrs.filter((_, j) => !(p.lvRaw[j] >= 1)).map((a) => a.name);
     return html`<div>
       <div className="kpis">
         <div className="kpi"><span>Con atributos completos</span><b>${all.filter((p) => !p.imputed).length}<small> de ${all.length} productos</small></b><em>tus productos con todos sus atributos calificados</em></div>
-        <div className="kpi"><span>Por confirmar</span><b>${pend}<small> productos</small></b><em>La IA no está segura de algún atributo · <button type="button" className="linkbtn" onClick=${() => go('data', { sub: 'revision' })}>Revisar</button></em></div>
+        <div className="kpi"><span>Por confirmar</span><b>${pend}<small> productos</small></b><em>La IA no está segura de algún atributo · <button type="button" className="linkbtn" aria-expanded=${rev} onClick=${() => setRev(!rev)}>${rev ? 'Ocultar' : 'Revisar'}</button></em></div>
         <div className="kpi"><span>Tu marca frente al mercado</span><b>${isFinite(so - sm) ? (so - sm >= 0 ? '+' : '') + (so - sm).toFixed(2).replace('.', ',') : '—'}<small> puntos de atributos</small></b><em>${E.D.brandById.own.name} ${isFinite(so) ? so.toFixed(2).replace('.', ',') : '—'} · competencia ${isFinite(sm) ? sm.toFixed(2).replace('.', ',') : '—'} · ${cat.short}</em></div>
       </div>
+      ${rev ? html`<section className="panel" id="por-confirmar"><h2>Productos por confirmar (${pend})</h2>${pend ? html`<ul className="cp-list">${pendL.map((p) => { const dd = doubt(p); return html`<li key=${p.id}><span><b>${p.name}</b> · ${dd.length ? 'sin evidencia en la ficha: ' + dd.join(', ') : 'la IA calificó los atributos con confianza baja'}${p.ev ? html`<small className="muted" style=${{ display: 'block' }}>Evidencia usada: «${p.ev}»</small>` : null} · <button type="button" className="linkbtn" onClick=${() => { setFocus(p.id); setSub('producto'); }}>Ver ${dd.length ? 'atributo' + (dd.length > 1 ? 's' : '') + ' dudoso' + (dd.length > 1 ? 's' : '') : 'atributos'}</button>${E.P && E.P.config ? html` · <button type="button" className="linkbtn" onClick=${() => go('data', { sub: 'revision' })}>Corregir en Revisión</button>` : null}</span></li>`; })}</ul>` : html`<p className="muted sm">No hay productos por confirmar.</p>`}</section>` : null}
       <section className="panel"><${UI.ValueScatter} pts=${pts} bands=${b} mk=${E.mk} ownName=${E.D.brandById.own.name} onPick=${(p) => { if (p.brand === 'own') { setFocus(p.id); setSub('producto'); } }} />
         <p className="foot">Puntaje de atributos = promedio ponderado de los niveles 1 a 5 (pesos editables en la rúbrica). La competencia se colorea por la franja de su marca. Clic en un producto tuyo para ver sus comparables.</p></section>
     </div>`;

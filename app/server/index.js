@@ -18,9 +18,9 @@ const PROD = process.env.NODE_ENV === 'production';
 const SECRET = process.env.SESSION_SECRET || (PROD ? null : crypto.randomBytes(32).toString('hex'));
 if (!SECRET) { console.error('Falta SESSION_SECRET'); process.exit(1); }
 const LEVEL = { viewer: 1, analyst: 2, client_admin: 3, tita_admin: 9 };
-const WRITE_MIN = { approvals: 2, studies: 2, priv: 3, sales: 3 };
+const WRITE_MIN = { approvals: 2, studies: 2, priv: 3, sales: 3, excl: 2 };
 const HIDDEN = { 1: ['priv', 'sales', 'drafts'], 2: ['drafts'], 3: ['drafts'], 9: [] };
-const COLLS = new Set(['ws', 'stores', 'catalog', 'cats', 'labelmap', 'cls', 'fixes', 'approvals', 'studies', 'priv', 'sales', 'drafts', 'history']);
+const COLLS = new Set(['ws', 'stores', 'catalog', 'cats', 'labelmap', 'cls', 'fixes', 'approvals', 'studies', 'priv', 'sales', 'drafts', 'history', 'excl']);
 const SEG = /^[A-Za-z0-9_\-.~:@+]{1,200}$/;
 
 const app = express();
@@ -201,13 +201,25 @@ app.put('/api/orgs/:org/docs/:coll/:id', auth, orgAccess(1), wrap(async (req, re
   if (JSON.stringify(data).length > 512 * 1024) throw fail(413, 'too_large', 'Documento demasiado grande.');
   const min = WRITE_MIN[coll] || 9;
   if (req.level < min) throw fail(403, 'forbidden', 'Tu rol no permite modificar esta información.');
+  // Exclusión de un comparable: quién, cuándo y por qué los pone el servidor (no se confía en el navegador).
+  if (coll === 'excl') {
+    const why = String(data.why || '').trim();
+    if (data.active !== false && (why.length < 3 || why.length > 300)) throw fail(400, 'invalid_body', 'Escribe el motivo de la exclusión (entre 3 y 300 caracteres).');
+    Object.assign(data, { why: why.slice(0, 300), by: req.user.id, byName: req.user.name || req.user.email || req.user.id, at: new Date().toISOString(), active: data.active !== false });
+  }
+  // Cambio fuera del tope de la política: la justificación es obligatoria.
+  if (coll === 'approvals' && Number(data.from) > 0 && Number(data.to) > 0) {
+    const cfg = (await store.get(org, 'ws', 'config')) || {};
+    const cap = Number((cfg.policy || {}).maxChange) || 0.12;
+    if (Math.abs(Number(data.to) / Number(data.from) - 1) > cap + 0.005 && String(data.note || '').trim().length < 10) throw fail(400, 'justification_required', 'El cambio supera el tope de ±' + Math.round(cap * 100) + ' %: escribe una justificación (al menos 10 caracteres).');
+  }
   if (coll === 'approvals' && req.level < 9) {
     const prev = await store.get(org, coll, did);
     if (!prev) { data.status = 'pendiente'; data.by = req.user.id; delete data.decidedBy; delete data.decidedAt; }
     else if (prev.status !== data.status || prev.decidedBy !== data.decidedBy) { if (req.level < 3) throw fail(403, 'forbidden', 'Solo el administrador de la cuenta puede aprobar.'); data.decidedBy = req.user.id; }
   }
   const r = await store.put(org, coll, did, data, req.user.id);
-  if (coll === 'approvals' || coll === 'ws' || coll === 'cats') audit(org, req.user.id, 'doc.' + coll, { id: did, status: data.status });
+  if (coll === 'approvals' || coll === 'ws' || coll === 'cats' || coll === 'excl') audit(org, req.user.id, 'doc.' + coll, { id: did, status: data.status });
   res.json({ ok: true, version: r.version, updated_at: r.updated_at });
 }));
 app.delete('/api/orgs/:org/docs/:coll/:id', auth, orgAccess(1), wrap(async (req, res) => {

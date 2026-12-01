@@ -44,6 +44,8 @@
     url: o.url || null, desc: clean(o.desc).slice(0, 420),
     tags: (o.tags || []).slice(0, 6).map((t) => String(t).slice(0, 40)),
     sku: o.sku ? String(o.sku).slice(0, 60) : null,
+    // EAN/GTIN: identifica el mismo producto entre tiendas (primer criterio de homologación)
+    ean: o.ean && /^\d{8,14}$/.test(String(o.ean).trim()) ? String(o.ean).trim().replace(/^0+(?=\d{8})/, '') : null,
     avail: o.avail == null ? null : !!o.avail,
   });
 
@@ -66,7 +68,7 @@
       const pp = pricePair(v.price, v.compare_at_price);
       if (!pp) return null;
       const tags = Array.isArray(p.tags) ? p.tags : String(p.tags || '').split(',').map((t) => t.trim()).filter(Boolean);
-      return mk({ id: 'h:' + p.handle, name: p.title, label: p.product_type || tags[0], ...pp, url: origin ? origin + '/products/' + p.handle : null, desc: p.body_html, tags, sku: v.sku, avail: vs.some((x) => x.available) });
+      return mk({ id: 'h:' + p.handle, name: p.title, label: p.product_type || tags[0], ...pp, url: origin ? origin + '/products/' + p.handle : null, desc: p.body_html, tags, sku: v.sku, ean: v.barcode, avail: vs.some((x) => x.available) });
     }).filter(Boolean);
   }
   function fromWoo(arr) {
@@ -87,7 +89,7 @@
       if (!pp) return null;
       const cat = (p.categories || [])[0] || '';
       const parts = cat.split('/').filter(Boolean);
-      return mk({ id: 'v:' + p.productId, name: p.productName, label: parts[parts.length - 1] || null, ...pp, url: p.link, desc: p.description || p.metaTagDescription, sku: it.itemId, avail: off.AvailableQuantity > 0 });
+      return mk({ id: 'v:' + p.productId, name: p.productName, label: parts[parts.length - 1] || null, ...pp, url: p.link, desc: p.description || p.metaTagDescription, sku: it.itemId, ean: it.ean, avail: off.AvailableQuantity > 0 });
     }).filter(Boolean);
   }
   const COLS = {
@@ -334,9 +336,10 @@
     const items = I.allItems(ws), cm = I.classMap(ws), lm = I.labelMap(ws), pm = I.privMap(ws);
     const products = [];
     let pending = 0;
-    // Base de comparación: el precio al que hoy se vende (con promoción si la hay). Muchas tiendas publican "precios de lista"
-    // inflados con descuentos permanentes; compararlos haría ver a quien no los usa como mucho más barato.
-    const basis = cfg.priceBasis === 'list' ? 'list' : 'sale';
+    // Base de comparación por defecto: precio REGULAR (el tachado cuando hay promoción). Cada precio queda marcado como
+    // regular o promocional (p.promoPrice); la temporada de eventos (Black Friday) no contamina la mediana.
+    // cfg.priceBasis = 'sale' compara el precio de venta actual (con descuento).
+    const basis = cfg.priceBasis === 'sale' ? 'sale' : 'list';
     const BUNDLE = /(^|[\s:(])(combo|kit|juego de|pack|set|paquete|obsequio|regalo)\b|\s\+\s/i;
     const excluded = { bundle: 0, gift: 0 };
     const sidMed = {};
@@ -352,7 +355,7 @@
       const cat = c.cat ? catById[c.cat] : null;
       if (c.cat && !cat) { pending++; return; }
       const labelKey = it.sid + '|' + it.label;
-      const p = { id: it.pid, brand: it.sid === 'own' ? 'own' : it.sid, label: labelKey, cat: cat ? cat.id : null, srcCat: lm[labelKey] && lm[labelKey] !== 'mixed' ? lm[labelKey] : null, typ: c.typ || 'Otro', mat: c.mat || '—', color: c.color || '—', lvRaw: cat ? (c.lv || []).slice(0, cat.attrs.length) : [], list: basis === 'sale' ? sale : it.price, promo: basis === 'sale' ? null : it.promo, tagList: it.promo && it.promo < it.price ? it.price : null, name: it.name, url: it.url, hasDesc: !!it.desc, matPublic: true, conf: c.conf, ev: c.ev, fixed: !!c.fixed, collection: it.label, season: null, sku: it.sku };
+      const p = { id: it.pid, brand: it.sid === 'own' ? 'own' : it.sid, label: labelKey, cat: cat ? cat.id : null, srcCat: lm[labelKey] && lm[labelKey] !== 'mixed' ? lm[labelKey] : null, typ: c.typ || 'Otro', mat: c.mat || '—', color: c.color || '—', lvRaw: cat ? (c.lv || []).slice(0, cat.attrs.length) : [], list: basis === 'sale' ? sale : it.price, promo: basis === 'sale' ? null : it.promo, promoPrice: it.promo && it.promo < it.price ? it.promo : null, ean: it.ean || null, tagList: it.promo && it.promo < it.price ? it.price : null, name: it.name, url: it.url, hasDesc: !!it.desc, matPublic: true, conf: c.conf, ev: c.ev, fixed: !!c.fixed, collection: it.label, season: null, sku: it.sku };
       if (p.brand === 'own') {
         const pr = (it.sku && pm[strip(it.sku)]) || pm[strip(it.name)];
         if (pr) { if (pr.cost > 0) p.cost = pr.cost; if (pr.sold != null && pr.planned > 0) p.st = TP.clamp(pr.sold / pr.planned, 0, 1.5); if (pr.weekly != null) p.units = pr.weekly; }

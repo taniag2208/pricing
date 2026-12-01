@@ -108,7 +108,7 @@ function ldProduct(html, url) {
   const label = (typeof prod.category === 'string' && prod.category.split(/[>/]/).filter(Boolean).pop()) || (crumbNames.length >= 2 ? crumbNames[crumbNames.length - 2] : null);
   const avail = offers.some((o) => /InStock/i.test(String(o.availability || '')));
   const brand = prod.brand && (typeof prod.brand === 'string' ? prod.brand : prod.brand.name);
-  return { id: 'l:' + (prod.sku || prod.productID || url.split('/').filter(Boolean).slice(-2).join('-')), name: String(prod.name).trim(), label: label ? String(label).trim() : null, price: price > 0 ? list || price : null, promo: list ? price : null, url, desc: String(prod.description || ''), sku: prod.sku ? String(prod.sku) : null, avail, cur, brand: brand ? String(brand) : null };
+  return { id: 'l:' + (prod.sku || prod.productID || url.split('/').filter(Boolean).slice(-2).join('-')), name: String(prod.name).trim(), label: label ? String(label).trim() : null, price: price > 0 ? list || price : null, promo: list ? price : null, url, desc: String(prod.description || ''), sku: prod.sku ? String(prod.sku) : null, ean: prod.gtin13 || prod.gtin || prod.gtin12 || prod.gtin14 || prod.gtin8 || (variants[0] && (variants[0].gtin13 || variants[0].gtin)) || null, avail, cur, brand: brand ? String(brand) : null };
 }
 
 function metaProduct(html, url) {
