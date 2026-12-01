@@ -262,16 +262,19 @@
     ['barra', /\b(barras?|bar|bars)\b/],
     ['solucion', /\b(solucion oral|jarabe|suspension|gotas|ampollas?|sueros?)\b/],
     ['solido', /\b(tabletas?|capsulas?|comprimidos?|grageas?|softgels?)\b/],
+    ['repuesto', /\b(repuestos?|recargas?|refill|minas? de repuesto|cartuchos? de repuesto)\b/],
     ['gomita', /\b(gomitas?|gummies)\b/],
     ['bebida', /\b(tetra ?pak|rtd|lista para tomar|bebida|malteada|shake|lata|botella)\b/],
     ['topico', /\b(crema|gel|locion|unguento|pomada|spray)\b/],
   ];
-  const FORMAT_NAME = { polvo: 'polvo', barra: 'barra', solucion: 'solución oral', solido: 'tabletas o cápsulas', gomita: 'gomitas', bebida: 'bebida lista', topico: 'uso tópico' };
+  const FORMAT_NAME = { repuesto: 'repuesto o recarga', polvo: 'polvo', barra: 'barra', solucion: 'solución oral', solido: 'tabletas o cápsulas', gomita: 'gomitas', bebida: 'bebida lista', topico: 'uso tópico' };
   TP.presentationOf = function (name) {
     const t = strip(String(name || ''));
     const f = FORMATS.find(([, re]) => re.test(t));
     const sz = TP.sizeOf(name);
-    const cnt = t.match(/\b(?:x|por|caja(?: de| x)?|pack(?: de| x)?)\s*(\d{1,3})\s*(?:und|unidades|uds|u|barras|sobres|tabletas|capsulas|softgels|gomitas)?\b(?!\s*(?:ml|g|gr|kg|cm|cc|l)\b)/) || t.match(/\b(\d{1,3})\s*(?:unidades|und|uds|barras|sobres|tabletas|capsulas|softgels|gomitas)\b/);
+    // número de unidades del empaque: «x 6 unidades», «x6», «caja x 12», «set de 6», «12 colores», «24 piezas»
+    const CNT_WORDS = 'unidades|unidad|und|uds|u|piezas|pzs|pz|colores|lapices|lapiz|boligrafos|marcadores|barras|sobres|tabletas|capsulas|softgels|gomitas|rollos|pares';
+    const cnt = t.match(new RegExp('\\b(?:x|por|caja(?: de| x| por)?|pack(?: de| x)?|paquete(?: de| x)?|set(?: de| x)?|estuche(?: de| x)?|blister(?: de| x)?)\\s*(\\d{1,3})\\s*(?:' + CNT_WORDS + ')?\\b(?!\\s*(?:ml|g|gr|kg|cm|mm|cc|l|m|hojas)\\b)')) || t.match(new RegExp('\\b(\\d{1,3})\\s*(?:' + CNT_WORDS + ')\\b'));
     const n = cnt ? parseInt(cnt[1], 10) : null;
     let qty = null;
     if (sz && (sz.kind === 'vol' || sz.kind === 'wt')) qty = { kind: sz.kind, v: sz.v * (n > 1 ? n : 1), label: (n > 1 ? n + ' × ' : '') + sz.label };
@@ -288,6 +291,8 @@
     const pa = TP.presentationOf(a.name), pb = TP.presentationOf(b.name);
     const out = (reason) => ({ score: 0, excluded: reason, label: 'No comparable', why: [reason], shared: [], differ: [], conf: '' });
     // 2. Formato y presentación: barra ≠ polvo ≠ bebida lista; líquido (ml) ≠ sólido (g).
+    // un repuesto o recarga nunca se compara con el producto completo
+    if ((pa.format === 'repuesto o recarga') !== (pb.format === 'repuesto o recarga')) return out('uno es repuesto o recarga y el otro el producto completo');
     if (pa.format && pb.format && pa.format !== pb.format) return out('formato distinto (' + pb.format + ' frente a ' + pa.format + ')');
     if (pa.qty && pb.qty && pa.qty.kind !== pb.qty.kind && pa.qty.kind !== 'u' && pb.qty.kind !== 'u') return out('presentación distinta (' + pb.qty.label + ' frente a ' + pa.qty.label + ')');
     // 3. Medida o talla (colchones, sábanas, prendas con medida): debe coincidir.
@@ -296,10 +301,13 @@
     if (pa.gender && pb.gender && pa.gender !== pb.gender && pa.gender !== 'unisex' && pb.gender !== 'unisex') return out('género distinto (' + pb.gender + ' frente a ' + pa.gender + ')');
     // Cantidad distinta (900 g frente a 450 g): comparable por precio por unidad, si la diferencia no pasa de 4 veces.
     let factor = 1, unit = null;
-    if (pa.qty && pb.qty && pa.qty.kind === pb.qty.kind) {
-      const r = pa.qty.v / pb.qty.v;
-      if (r > 4 || r < 0.25) return out('cantidad muy distinta (' + pb.qty.label + ' frente a ' + pa.qty.label + ')');
-      if (Math.abs(r - 1) > 0.02) { factor = r; unit = UNIT_TXT[pa.qty.kind]; }
+    // Empaques: si uno dice «x 6 unidades» y el otro no indica cantidad, el otro se toma como 1 unidad.
+    const one = { kind: 'u', v: 1, label: '1 unidad (sin cantidad en el nombre)' };
+    const qa = pa.qty || (pb.qty && pb.qty.kind === 'u' ? one : null), qb = pb.qty || (pa.qty && pa.qty.kind === 'u' ? one : null);
+    if (qa && qb && qa.kind === qb.kind) {
+      const r = qa.v / qb.v, maxR = qa.kind === 'u' ? 24 : 4;
+      if (r > maxR || r < 1 / maxR) return out('cantidad muy distinta (' + qb.label + ' frente a ' + qa.label + ')');
+      if (Math.abs(r - 1) > 0.02) { factor = r; unit = UNIT_TXT[qa.kind]; }
     }
     const sameTyp = a.typ === b.typ;
     const sameMat = a.mat === b.mat;
@@ -314,14 +322,14 @@
     const ta = tokensOf(a.name), tb = tokensOf(b.name);
     const inter = [...ta].filter((w) => tb.has(w));
     const jac = ta.size && tb.size ? inter.length / (ta.size + tb.size - inter.length) : 0;
-    score += 0.05 * jac;
+    score = Math.min(1, score + 0.05 * jac);
     const shared = cat.attrs.filter((_, i) => known[i] && diffs[i] === 0).map((x) => x.name);
     const differ = cat.attrs.map((x, i) => ({ attr: x, d: diffs[i] })).filter((x, i) => known[i] && Math.abs(x.d) >= 1);
     // «Muy similar» exige un mínimo de atributos coincidentes y, si el producto declara medida o presentación, que ambos la declaren.
     const matchShare = cat.attrs.length ? shared.length / cat.attrs.length : 0;
-    const oneSided = !!(pa.size || pa.qty) !== !!(pb.size || pb.qty);
+    const oneSided = !!(pa.size || qa) !== !!(pb.size || qb);
     if (matchShare < TP.MIN_MATCH_SHARE || oneSided || factor !== 1) score = Math.min(score, 0.84);
-    const sizeTxt = pa.size && pb.size ? 'misma medida (' + pa.size.label + ')' : pa.qty && pb.qty ? (factor === 1 ? 'misma cantidad (' + pa.qty.label + ')' : 'cantidad distinta (' + pb.qty.label + ' frente a ' + pa.qty.label + '): se compara por precio por ' + unit) : oneSided ? 'medida o presentación declarada solo en uno de los dos' : null;
+    const sizeTxt = pa.size && pb.size ? 'misma medida (' + pa.size.label + ')' : qa && qb ? (factor === 1 ? 'misma cantidad (' + qa.label + ')' : 'cantidad distinta (' + qb.label + ' frente a ' + qa.label + '): se compara por precio por ' + unit) : oneSided ? 'medida o presentación declarada solo en uno de los dos' : null;
     const why = [sameTyp ? 'mismo tipo (' + a.typ + ')' : 'tipo distinto', sameMat ? 'mismo material' : 'material distinto', shared.length + ' de ' + cat.attrs.length + ' atributos coinciden' + (kd.length ? ' (' + kd.length + ' con evidencia en ambos)' : ''), pa.format && pb.format ? 'mismo formato (' + pa.format + ')' : null, sizeTxt, pa.gender && pb.gender ? 'mismo género' : null, inter.length ? 'nombres comparten: ' + inter.slice(0, 4).join(', ') : null].filter(Boolean);
     const label = score >= 0.85 ? 'Muy similar' : score >= 0.72 ? 'Similar' : 'Parcial';
     let conf = 'Clasificación con evidencia completa';

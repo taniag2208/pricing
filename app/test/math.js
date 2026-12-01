@@ -80,6 +80,15 @@ function backlog() {
     if ((f - cost) / f < 0.55 - 1e-9) bad++;
   }
   t('ningún precio sugerido bajo el piso de margen tras redondear', bad === 0, n + ' escenarios, ' + bad + ' bajo el piso');
+  // Empaques de varias unidades (Panamericana, 1/12): «x 6 unidades» frente a un bolígrafo suelto se compara por precio por unidad
+  const pack = TP.similarity(cat5, P('Bolígrafo Faber Castell Trilux x 6 unidades', 11400), P('Bolígrafo Faber Castell Trilux azul', 1100));
+  t('x 6 unidades frente a 1 unidad: precio del comparable × 6', pack.factor === 6 && !pack.excluded, 'precio usado ' + 1100 * pack.factor);
+  const pack2 = TP.similarity(cat5, P('Colores Norma Jumbo x 12 unidades', 33500), P('Colores Prismacolor 24 colores', 60000));
+  t('12 frente a 24 colores: factor 0,5', pack2.factor === 0.5);
+  t('repuesto ≠ bolígrafo completo', TP.similarity(cat5, P('Repuesto Cross para bolígrafo negro medio', 89900), P('Bolígrafo Cross Classic', 90000)).excluded);
+  const packs = TP.comparablesFor(cat5, P('Marcadores Azor x 8 unidades', 26800), [2900, 3100, 3300, 3500, 3700, 3900].map((v, i) => P('Marcador Azor ' + 'abcdef'[i], v, { id: 'm' + i })), {}, { limit: 10 });
+  const dP = TP.diagnose(cat5, { ok: false }, P('Marcadores Azor x 8 unidades', 26800), packs, pol, mk);
+  t('marcadores x 8 frente a marcadores sueltos: brecha por unidad', packs.length === 6 && Math.abs(dP.compMedian - 3400 * 8) < 1 && Math.abs(dP.gapComp) < 0.02, 'mediana ' + Math.round(dP.compMedian) + ' · brecha ' + TP.pct(dP.gapComp, 1));
   // A) La banda de mercado sale de los comparables, con o sin modelo
   const six = Object.assign([100, 110, 120, 130, 140, 150].map((v, k) => ({ q: P('k' + k, v * 1000), s: { score: 0.9 }, price: v * 1000 })), { dropped: [] });
   const cheap = P('Mío barato', 90000);

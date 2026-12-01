@@ -340,7 +340,9 @@
     // regular o promocional (p.promoPrice); la temporada de eventos (Black Friday) no contamina la mediana.
     // cfg.priceBasis = 'sale' compara el precio de venta actual (con descuento).
     const basis = cfg.priceBasis === 'sale' ? 'sale' : 'list';
-    const BUNDLE = /(^|[\s:(])(combo|kit|juego de|pack|set|paquete|obsequio|regalo)\b|\s\+\s/i;
+    // Combos de productos distintos quedan fuera. Los empaques de varias unidades del mismo producto («x 6», «pack», «set de 12») sí entran:
+    // la homologación los compara por precio por unidad.
+    const BUNDLE = /(^|[\s:(])(combo|kit|obsequio|regalo)\b|\s\+\s/i;
     const excluded = { bundle: 0, gift: 0 };
     const sidMed = {};
     Object.values(items).forEach((it) => { (sidMed[it.sid] = sidMed[it.sid] || []).push(it.price); });
