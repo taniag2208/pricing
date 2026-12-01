@@ -239,7 +239,7 @@ app.get('/api/orgs/:org/jobs', auth, orgAccess(1), wrap(async (req, res) => {
 }));
 app.post('/api/orgs/:org/jobs', auth, titaOnly, wrap(async (req, res) => {
   const { type, params } = req.body;
-  if (!['ingest', 'propose', 'map', 'classify', 'refresh'].includes(type)) throw fail(400, 'invalid', 'Tipo de trabajo inválido.');
+  if (!['ingest', 'propose', 'map', 'classify', 'refresh', 'present'].includes(type)) throw fail(400, 'invalid', 'Tipo de trabajo inválido.');
   if (type !== 'ingest' && type !== 'refresh' && !ai.configured()) throw fail(400, 'sampling_disabled', 'La IA no está configurada en el servidor.');
   res.json({ id: await jobs.enqueue(req.params.org, type, params || {}, req.user.id) });
 }));

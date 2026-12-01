@@ -277,14 +277,43 @@
     return res;
   };
 
+  // Ficha de presentación devuelta por la IA, validada y normalizada (misma forma para cualquier rubro).
+  I.cleanPres = function (f) {
+    if (!f || typeof f !== 'object') return null;
+    const txt = (v, n) => { const t = v == null ? '' : String(v).trim(); return !t || /^(null|none|n\/a|na|-|no aplica|desconocid[oa])$/i.test(t) ? null : t.slice(0, n); };
+    const cv = f.cont && Number(f.cont.v) > 0 && txt(f.cont.u, 12) ? { v: Number(f.cont.v), u: strip(txt(f.cont.u, 12)) } : null;
+    const pack = Math.round(Number(f.pack));
+    const g = txt(f.genero, 10);
+    return { forma: txt(f.forma, 40) ? strip(txt(f.forma, 40)) : null, parte: f.parte === true, cont: cv, pack: pack >= 1 && pack <= 500 ? pack : 1, medida: txt(f.medida, 30), genero: g && ['hombre', 'mujer', 'nino', 'niño', 'unisex'].includes(strip(g)) ? strip(g).replace('nino', 'niño') : null, marca: txt(f.marca, 40) };
+  };
+  // Unifica sinónimos de «forma» (p. ej. «tenis» y «zapatilla deportiva») para que la comparación no dependa de cómo los nombró cada lote.
+  I.canonForms = async function (sample, forms, signal) {
+    const list = [...new Set(forms.filter(Boolean))].slice(0, 300);
+    if (list.length < 2) return {};
+    const out = await sample.json(
+      'Unifica las formas de producto: agrupa las que nombran el MISMO tipo de producto (sinónimos, singular y plural, variantes de redacción) y elige un nombre canónico corto para cada grupo. NO unas productos distintos (un repuesto no es el producto, un lápiz táctil no es un bolígrafo, una proteína en polvo no es una bebida lista).\n\nFORMAS:\n' + list.map((f, i) => i + '. ' + f).join('\n') +
+      '\n\nResponde solo un objeto JSON {"forma original": "forma canónica", …} con todas las formas.', { signal, kind: 'classify' });
+    const map = {};
+    if (out && typeof out === 'object' && !Array.isArray(out)) Object.entries(out).forEach(([k, v]) => { if (typeof v === 'string' && v.trim()) map[strip(k)] = strip(v).slice(0, 40); });
+    return map;
+  };
+
   I.classifyBatch = async function (sample, cats, items, signal) {
     const catTxt = cats.map((c) => `### ${c.id} — ${c.name}\ntipos: ${c.typologies.join(' | ')}\nmateriales: ${c.materials.join(' | ')}\ncolores: ${c.colors.join(' | ')}\natributos (niveles 1→5):\n` + c.attrs.map((a, j) => `  a${j} ${a.name}: ` + a.levels.map((l, k) => k + 1 + '=' + l).join('; ')).join('\n')).join('\n\n');
     const itTxt = items.map((p, k) => `[${k}] ${p.name} | etiqueta: ${p.label} | ${(p.desc || '').slice(0, 320)}`).join('\n');
     const out = await sample.json(
       'Eres el clasificador de atributos de un sistema de pricing. Para cada producto: elige su categoría (o null si no pertenece a ninguna), su tipo, material y color DE LAS LISTAS, y califica cada atributo de la categoría con el nivel 1 a 5 de la rúbrica.\n' +
-      'Reglas: usa solo la evidencia del nombre y la descripción; si un atributo no se puede inferir, pon null (no adivines). "conf" es "alta" si casi todo está explícito, "media" si inferiste varios niveles, "baja" si hay poca información. "ev" es una cita breve (máx. 12 palabras) del texto que más justifica la calificación.\n\n' +
+      'Reglas: usa solo la evidencia del nombre y la descripción; si un atributo no se puede inferir, pon null (no adivines). "conf" es "alta" si casi todo está explícito, "media" si inferiste varios niveles, "baja" si hay poca información. "ev" es una cita breve (máx. 12 palabras) del texto que más justifica la calificación.\n' +
+      'Además llena "f", la ficha de presentación (sirve para comparar el mismo producto entre tiendas de cualquier rubro):\n' +
+      '- "forma": qué es el producto, en 1 a 3 palabras, sustantivo genérico en singular y minúsculas, sin marca ni color ni tamaño (ej.: "bolígrafo", "lápiz táctil", "proteína en polvo", "bebida de proteína", "colchón", "tenis", "camiseta", "crema facial").\n' +
+      '- "parte": true si es repuesto, recarga, accesorio, funda o pieza de otro producto; si no, false.\n' +
+      '- "cont": contenido o tamaño de UNA unidad si está explícito: {"v": número, "u": "ml"|"l"|"g"|"kg"|"mg"|"cm"|"m"|"hojas"|"tabletas"|"cápsulas"|"porciones"|"metros"}; null si no aparece.\n' +
+      '- "pack": cuántas unidades trae el empaque (1 si es una sola; ej. "x 6 unidades" = 6, "caja x 12" = 12, "set de 24 colores" = 24).\n' +
+      '- "medida": talla o medida que cambia el producto (ej. "queen", "140x190", "talla 42", "M"); null si no aplica.\n' +
+      '- "genero": "hombre"|"mujer"|"niño"|"unisex"|null.\n' +
+      '- "marca": marca del producto si aparece; null si no.\n\n' +
       'CATEGORÍAS Y RÚBRICAS:\n' + catTxt + '\n\nPRODUCTOS:\n' + itTxt +
-      '\n\nResponde solo un arreglo JSON, un objeto por producto en el mismo orden: {"k": n, "cat": "id"|null, "typ": string, "mat": string, "color": string, "lv": [n|null, …uno por atributo], "conf": "alta"|"media"|"baja", "ev": string}.',
+      '\n\nResponde solo un arreglo JSON, un objeto por producto en el mismo orden: {"k": n, "cat": "id"|null, "typ": string, "mat": string, "color": string, "lv": [n|null, …uno por atributo], "conf": "alta"|"media"|"baja", "ev": string, "f": {"forma": string, "parte": boolean, "cont": {"v": n, "u": string}|null, "pack": n, "medida": string|null, "genero": string|null, "marca": string|null}}.',
       { signal, kind: 'classify' });
     if (!Array.isArray(out)) throw { code: 'invalid_json' };
     const res = {};
@@ -295,7 +324,7 @@
       const nv = (v) => (v == null || /^(null|none|n\/a|na|desconocido|no aplica|-)?$/i.test(String(v).trim()) ? null : v);
       const near = (v0, list) => { const v = nv(v0); if (!v) return null; return list.find((x) => strip(x) === strip(String(v || ''))) || list.find((x) => strip(String(v || '')).includes(strip(x)) || strip(x).includes(strip(String(v || '')))) || String(v).slice(0, 30); };
       const lv = c.attrs.map((_, j) => { const v = Array.isArray(o.lv) ? Number(o.lv[j]) : NaN; return v >= 1 && v <= 5 ? Math.round(v) : null; });
-      res[p.id] = { cat: c.id, typ: near(o.typ, c.typologies) || c.typologies[0], mat: near(o.mat, c.materials), color: near(o.color, c.colors), lv, conf: ['alta', 'media', 'baja'].includes(o.conf) ? o.conf : 'media', ev: String(o.ev || '').slice(0, 120) };
+      res[p.id] = { cat: c.id, typ: near(o.typ, c.typologies) || c.typologies[0], mat: near(o.mat, c.materials), color: near(o.color, c.colors), lv, conf: ['alta', 'media', 'baja'].includes(o.conf) ? o.conf : 'media', ev: String(o.ev || '').slice(0, 120), pres: I.cleanPres(o.f) };
     });
     return res;
   };
@@ -334,6 +363,7 @@
     const stores = ws.stores || {};
     const brands = [{ id: 'own', name: (stores.own && stores.own.name) || cfg.storeName || 'Mi tienda', own: true }, ...Object.entries(stores).filter(([id]) => id !== 'own').map(([id, s]) => ({ id, name: s.name, url: s.url }))];
     const items = I.allItems(ws), cm = I.classMap(ws), lm = I.labelMap(ws), pm = I.privMap(ws);
+    const fm = ((ws.ws || {}).formas || {}).map || {};
     const products = [];
     let pending = 0;
     // Base de comparación por defecto: precio REGULAR (el tachado cuando hay promoción). Cada precio queda marcado como
@@ -357,7 +387,7 @@
       const cat = c.cat ? catById[c.cat] : null;
       if (c.cat && !cat) { pending++; return; }
       const labelKey = it.sid + '|' + it.label;
-      const p = { id: it.pid, brand: it.sid === 'own' ? 'own' : it.sid, label: labelKey, cat: cat ? cat.id : null, srcCat: lm[labelKey] && lm[labelKey] !== 'mixed' ? lm[labelKey] : null, typ: c.typ || 'Otro', mat: c.mat || '—', color: c.color || '—', lvRaw: cat ? (c.lv || []).slice(0, cat.attrs.length) : [], list: basis === 'sale' ? sale : it.price, promo: basis === 'sale' ? null : it.promo, promoPrice: it.promo && it.promo < it.price ? it.promo : null, ean: it.ean || null, tagList: it.promo && it.promo < it.price ? it.price : null, name: it.name, url: it.url, hasDesc: !!it.desc, matPublic: true, conf: c.conf, ev: c.ev, fixed: !!c.fixed, collection: it.label, season: null, sku: it.sku };
+      const p = { id: it.pid, brand: it.sid === 'own' ? 'own' : it.sid, label: labelKey, cat: cat ? cat.id : null, srcCat: lm[labelKey] && lm[labelKey] !== 'mixed' ? lm[labelKey] : null, typ: c.typ || 'Otro', mat: c.mat || '—', color: c.color || '—', lvRaw: cat ? (c.lv || []).slice(0, cat.attrs.length) : [], list: basis === 'sale' ? sale : it.price, promo: basis === 'sale' ? null : it.promo, promoPrice: it.promo && it.promo < it.price ? it.promo : null, ean: it.ean || null, pres: c.pres ? { ...c.pres, forma: c.pres.forma ? fm[c.pres.forma] || c.pres.forma : null } : null, tagList: it.promo && it.promo < it.price ? it.price : null, name: it.name, url: it.url, hasDesc: !!it.desc, matPublic: true, conf: c.conf, ev: c.ev, fixed: !!c.fixed, collection: it.label, season: null, sku: it.sku };
       if (p.brand === 'own') {
         const pr = (it.sku && pm[strip(it.sku)]) || pm[strip(it.name)];
         if (pr) { if (pr.cost > 0) p.cost = pr.cost; if (pr.sold != null && pr.planned > 0) p.st = TP.clamp(pr.sold / pr.planned, 0, 1.5); if (pr.weekly != null) p.units = pr.weekly; }

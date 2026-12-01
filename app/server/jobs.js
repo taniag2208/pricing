@@ -22,6 +22,8 @@ const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeo
 const MARKETS = ['CO', 'MX', 'PE', 'CL'];
 const COUNTRY_BY_TLD = (host) => { const t = (host.match(/\.(?:com\.)?([a-z]{2})$/) || [])[1]; return t && COUNTRY[t] ? COUNTRY[t][0] : null; };
 const { USER_MSG, REASON_MSG, METHOD_LABEL } = require('./scrape');
+const log = require('./log');
+const FATAL = ['billing', 'ai_limit'];
 const { resolveHost, safeFetch } = require('./net');
 
 // Diagnóstico sin datos técnicos sensibles, para guardar y mostrar.
@@ -184,7 +186,36 @@ const RUN = {
       batches++; total += Object.keys(out).length; low += Object.values(out).filter((x) => x.conf === 'baja').length; none += Object.values(out).filter((x) => !x.cat).length;
       await progress(job.id, { done: total, left: queue.length - Object.keys(out).length, batches, low, none });
     }
+    await canonize(org, ai.facade({ orgId: org, userId: job.created_by, kind: 'classify' }));
     return { classified: total, batches, low, none };
+  },
+  // Completa la ficha de presentación (forma, repuesto, contenido, empaque, medida, género) de productos clasificados antes
+  // de que existiera, sin volver a leer las tiendas. Sirve para cualquier análisis ya hecho.
+  async present(job) {
+    const org = job.org_id;
+    const prev = job.progress || {};
+    let total = prev.done || 0;
+    const fac = ai.facade({ orgId: org, userId: job.created_by, kind: 'classify' });
+    const seen = new Set(); // cada producto se intenta una sola vez por ejecución
+    for (;;) {
+      if (job.deadline && Date.now() > job.deadline - 110000) { await progress(job.id, { done: total }); return { partial: true }; }
+      const ws = await store.snapshot(org);
+      const cats = catsOf(ws), cm = I.classMap(ws), items = I.allItems(ws);
+      const queue = Object.values(items).filter((it) => cm[it.pid] && cm[it.pid].cat && !cm[it.pid].pres && !cm[it.pid].presTried && !seen.has(it.pid));
+      await progress(job.id, { done: total, left: queue.length });
+      if (!queue.length) break;
+      const batch = queue.slice(0, BATCH).map((p) => ({ ...p, id: p.pid }));
+      batch.forEach((p) => seen.add(p.pid));
+      let res = {};
+      try { res = await I.classifyBatch(fac, cats.filter((c) => batch.some((b) => cm[b.pid].cat === c.id)), batch); } catch (e) { if (FATAL.includes(e.code)) throw e; }
+      const out = {};
+      // se conserva la clasificación revisada (categoría, tipo, niveles) y solo se agrega la ficha
+      batch.forEach((p) => { out[p.pid] = { ...cm[p.pid], pres: (res[p.pid] && res[p.pid].pres) || null, presTried: true }; delete out[p.pid].fixed; });
+      await store.put(org, 'cls', 'b-' + Date.now() + '-p', { at: new Date().toISOString(), by: 'sistema', items: out }, 'sistema');
+      total += batch.length;
+    }
+    await canonize(org, fac);
+    return { done: total };
   },
   // Análisis rápido desde un link: tienda → competidores (búsqueda + verificación) → confirmación → lectura y evaluación → categorías → clasificación.
   async quick(job) {
@@ -349,6 +380,7 @@ const RUN = {
         await save({ misses, aiErrors: (st.aiErrors || 0) + results.filter((r) => r.status === 'rejected').length });
         if (!wrote && !done) throw Object.assign(new Error('La IA no pudo clasificar los productos (puede estar saturada). Intenta de nuevo en unos minutos.'), { code: 'ai_error' });
       }
+      await canonize(org, ai.facade({ ...owner, kind: 'quick-classify' }));
       const cfg = await store.get(org, 'ws', 'config');
       await store.put(org, 'ws', 'config', { ...cfg, setupDone: true }, 'sistema');
       await save({ phase: 'done' });
@@ -413,4 +445,16 @@ function start() {
   if (when !== 'off') cron.schedule(when, () => enqueueRefreshAll().catch(() => {}), { timezone: process.env.TZ || 'America/Bogota' });
 }
 
+// Unifica los sinónimos de «forma» de todos los productos clasificados de la cuenta (no es fatal si la IA falla).
+async function canonize(org, fac) {
+  try {
+    const ws = await store.snapshot(org);
+    const forms = [...new Set(Object.values(I.classMap(ws)).map((c) => c.pres && c.pres.forma).filter(Boolean))];
+    if (forms.length < 2) return;
+    const prev = ((ws.ws || {}).formas || {}).map || {};
+    if (forms.every((f) => prev[f])) return;
+    const map = await I.canonForms(fac, forms);
+    await store.put(org, 'ws', 'formas', { map: { ...prev, ...map }, at: new Date().toISOString() }, 'sistema');
+  } catch (e) { if (FATAL.includes(e.code)) throw e; log.warn('canonize', { org, err: e.message }); }
+}
 module.exports = { enqueue, start, step, drain, enqueueRefreshAll, RUN, saveCatalog, evaluateCompetitor, verifyDomain, publicDiag, compSummary };

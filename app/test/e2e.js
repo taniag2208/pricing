@@ -57,6 +57,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await step('publish', async () => { await page.click('button:has-text("Publicar para el cliente")'); await page.click('.adminbar button:has-text("Confirmar")'); await page.waitForSelector('text=Publicada: el cliente la ve'); });
   await step('market admin', async () => { await page.click('.side >> text=Market Intelligence'); await page.waitForTimeout(500); });
   await shot('a7-market');
+  // Fichas de presentación para un análisis ya clasificado: se borra la ficha de algunos productos y el trabajo «present» la completa
+  await step('present job', async () => {
+    const r = await page.evaluate(async () => {
+      const org = 'cliente-demo';
+      const docs = (await (await fetch('/api/orgs/' + org + '/docs')).json()).docs.filter((d) => d.coll === 'cls');
+      const d = docs.find((x) => Object.values(x.data.items || {}).some((v) => v.cat)); const items = { ...d.data.items }; let n = 0;
+      Object.keys(items).forEach((k) => { if (items[k].cat && n < 8) { items[k] = { ...items[k] }; delete items[k].pres; n++; } });
+      await fetch('/api/orgs/' + org + '/docs/cls/' + d.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...d.data, items }) });
+      const j = await (await fetch('/api/orgs/' + org + '/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'present', params: {} }) })).json();
+      for (let i = 0; i < 60; i++) { await new Promise((ok) => setTimeout(ok, 1000)); const js = await (await fetch('/api/orgs/' + org + '/jobs')).json(); const x = js.find((y) => y.id === j.id); if (x && ['done', 'error', 'failed'].includes(x.status)) return { status: x.status, progress: x.progress, error: x.error, n }; }
+      return { status: 'timeout' };
+    });
+    console.log('trabajo present: ' + r.status + ' · productos sin ficha: ' + r.n + ' · completados: ' + (r.progress && r.progress.done) + (r.error ? ' · ' + r.error : ''));
+    if (r.status !== 'done') throw new Error('present ' + r.status);
+  });
   // cliente
   const c2 = await b.newContext({ viewport: { width: 1440, height: 900 } }); await c2.addInitScript(() => { for (const k of ['overview', 'market', 'advisor']) localStorage.setItem('tita-tour-' + k, '1'); }); const cp = await c2.newPage(); cp.setDefaultTimeout(15000);
   cp.on('pageerror', (e) => errs.push('CLIENT PAGEERR ' + e.message));

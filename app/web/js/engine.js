@@ -263,12 +263,31 @@
     ['solucion', /\b(solucion oral|jarabe|suspension|gotas|ampollas?|sueros?)\b/],
     ['solido', /\b(tabletas?|capsulas?|comprimidos?|grageas?|softgels?)\b/],
     ['repuesto', /\b(repuestos?|recargas?|refill|minas? de repuesto|cartuchos? de repuesto)\b/],
+    ['tactil', /\b(tactil|stylus|lapiz digital|lapiz optico|pencil)\b/],
     ['gomita', /\b(gomitas?|gummies)\b/],
     ['bebida', /\b(tetra ?pak|rtd|lista para tomar|bebida|malteada|shake|lata|botella)\b/],
     ['topico', /\b(crema|gel|locion|unguento|pomada|spray)\b/],
   ];
-  const FORMAT_NAME = { repuesto: 'repuesto o recarga', polvo: 'polvo', barra: 'barra', solucion: 'solución oral', solido: 'tabletas o cápsulas', gomita: 'gomitas', bebida: 'bebida lista', topico: 'uso tópico' };
-  TP.presentationOf = function (name) {
+  const FORMAT_NAME = { repuesto: 'repuesto o recarga', tactil: 'lápiz táctil o digital', polvo: 'polvo', barra: 'barra', solucion: 'solución oral', solido: 'tabletas o cápsulas', gomita: 'gomitas', bebida: 'bebida lista', topico: 'uso tópico' };
+  // Unidades de la ficha de la IA → familia y factor a la unidad base (ml, g, cm). Lo demás (hojas, tabletas…) se compara por conteo.
+  const UNIT_FAM = { ml: ['vol', 1], cc: ['vol', 1], l: ['vol', 1000], lt: ['vol', 1000], litro: ['vol', 1000], litros: ['vol', 1000], g: ['wt', 1], gr: ['wt', 1], kg: ['wt', 1000], mg: ['wt', 0.001], cm: ['len', 1], mm: ['len', 0.1], m: ['len', 100], metro: ['len', 100], metros: ['len', 100] };
+  TP.presentationOf = function (x) {
+    const rx = presFromName(typeof x === 'string' ? x : x && x.name);
+    const f = x && typeof x === 'object' ? x.pres : null;
+    if (!f) return { ...rx, parte: rx.format === 'repuesto o recarga', src: 'nombre' };
+    // Ficha de la IA (cualquier rubro); el nombre completa lo que falte.
+    let qty = null;
+    const pack = f.pack >= 1 ? f.pack : 1;
+    if (f.cont) {
+      const fam = UNIT_FAM[f.cont.u];
+      const kind = fam ? fam[0] : f.cont.u.replace(/s$/, '');
+      qty = { kind, v: f.cont.v * (fam ? fam[1] : 1) * pack, label: (pack > 1 ? pack + ' × ' : '') + f.cont.v + ' ' + f.cont.u };
+    } else qty = { kind: 'u', v: pack, label: pack > 1 ? pack + ' unidades' : '1 unidad' };
+    let size = null;
+    if (f.medida) { const sz = TP.sizeOf(f.medida + ' ' + (f.forma || '') + ' ' + (x.name || '')); size = sz && (sz.kind === 'dim' || sz.kind === 'bed') ? sz : { kind: 'txt', v: strip(f.medida).replace(/\btalla\s*/, '').trim(), label: f.medida }; }
+    return { forma: f.forma || null, parte: !!f.parte || rx.format === 'repuesto o recarga', format: rx.format, qty, size: size || rx.size, gender: f.genero || rx.gender, src: 'ficha' };
+  };
+  function presFromName(name) {
     const t = strip(String(name || ''));
     const f = FORMATS.find(([, re]) => re.test(t));
     const sz = TP.sizeOf(name);
@@ -281,22 +300,31 @@
     else if (n > 1) qty = { kind: 'u', v: n, label: n + ' unidades' };
     const g = /\b(hombre|caballero|masculino|men|man)\b/.test(t) ? 'hombre' : /\b(mujer|dama|femenin[oa]|women|woman|lady)\b/.test(t) ? 'mujer' : /\b(nin[oa]s?|infantil|kids?|junior|bebe)\b/.test(t) ? 'niño' : /\bunisex\b/.test(t) ? 'unisex' : null;
     return { format: f ? FORMAT_NAME[f[0]] || f[0] : null, size: sz && (sz.kind === 'dim' || sz.kind === 'bed') ? sz : null, qty, gender: g };
-  };
-  const UNIT_TXT = { vol: '100 ml', wt: '100 g', u: 'unidad' };
+  }
+  const UNIT_TXT = { vol: '100 ml', wt: '100 g', len: 'metro', u: 'unidad' };
+  const CONT_KINDS = ['vol', 'wt', 'len']; // contenido continuo: hasta 5 veces de diferencia (galón frente a cuarto); conteos (unidades, hojas…): hasta 24
+  const FORMA_STOP = new Set(['de', 'del', 'en', 'para', 'con', 'y', 'la', 'el', 'los', 'las']);
+  const formaTokens = (f) => strip(f).split(/[^a-z0-9]+/).filter((w) => w && !FORMA_STOP.has(w)).map((w) => w.replace(/(es|s)$/, ''));
+  // misma forma: iguales o una contenida en la otra («bolígrafo» y «bolígrafo de gel»)
+  const sameForma = (x, y) => { if (x === y) return true; const a = formaTokens(x), b = formaTokens(y); if (!a.length || !b.length) return true; return a.every((w) => b.includes(w)) || b.every((w) => a.includes(w)); };
+  TP.sameForma = sameForma;
   const unitPrice = (price, q) => (q.kind === 'u' ? price / q.v : (price / q.v) * 100);
   TP.MIN_MATCH_SHARE = 0.6; // «Muy similar» exige que coincida al menos el 60 % de los atributos (3 de 5)
   TP.similarity = function (cat, a, b) {
     // 1. EAN: mismo código = mismo producto, sin más preguntas.
     if (a.ean && b.ean && a.ean === b.ean) return { score: 1, sameTyp: true, sameMat: true, shared: cat.attrs.map((x) => x.name), differ: [], label: 'Mismo producto (EAN)', conf: 'Identificado por EAN', why: ['mismo EAN (' + a.ean + ')'], ean: true, factor: 1 };
-    const pa = TP.presentationOf(a.name), pb = TP.presentationOf(b.name);
+    const pa = TP.presentationOf(a), pb = TP.presentationOf(b);
     const out = (reason) => ({ score: 0, excluded: reason, label: 'No comparable', why: [reason], shared: [], differ: [], conf: '' });
     // 2. Formato y presentación: barra ≠ polvo ≠ bebida lista; líquido (ml) ≠ sólido (g).
-    // un repuesto o recarga nunca se compara con el producto completo
-    if ((pa.format === 'repuesto o recarga') !== (pb.format === 'repuesto o recarga')) return out('uno es repuesto o recarga y el otro el producto completo');
-    if (pa.format && pb.format && pa.format !== pb.format) return out('formato distinto (' + pb.format + ' frente a ' + pa.format + ')');
+    // qué es el producto (ficha de la IA, con sinónimos unificados): «lápiz táctil» ≠ «bolígrafo», «bebida de proteína» ≠ «proteína en polvo»
+    if (pa.forma && pb.forma && !sameForma(pa.forma, pb.forma)) return out('producto distinto (' + pb.forma + ' frente a ' + pa.forma + ')');
+    // un repuesto, recarga, accesorio o pieza nunca se compara con el producto completo
+    if (pa.parte !== pb.parte) return out('uno es repuesto o accesorio y el otro el producto completo');
+    if (!(pa.forma && pb.forma) && pa.format && pb.format && pa.format !== pb.format) return out('formato distinto (' + pb.format + ' frente a ' + pa.format + ')');
     if (pa.qty && pb.qty && pa.qty.kind !== pb.qty.kind && pa.qty.kind !== 'u' && pb.qty.kind !== 'u') return out('presentación distinta (' + pb.qty.label + ' frente a ' + pa.qty.label + ')');
-    // 3. Medida o talla (colchones, sábanas, prendas con medida): debe coincidir.
-    if (pa.size && pb.size && pa.size.kind === pb.size.kind && Math.abs(pa.size.v - pb.size.v) / Math.max(pa.size.v, pb.size.v) > 0.15) return out('medida distinta (' + pb.size.label + ' frente a ' + pa.size.label + ')');
+    // 3. Medida o talla: debe coincidir (numérica con 15 % de tolerancia; texto, igual).
+    if (pa.size && pb.size && pa.size.kind === 'txt' && pb.size.kind === 'txt' && pa.size.v !== pb.size.v) return out('medida distinta (' + pb.size.label + ' frente a ' + pa.size.label + ')');
+    if (pa.size && pb.size && pa.size.kind === pb.size.kind && pa.size.kind !== 'txt' && Math.abs(pa.size.v - pb.size.v) / Math.max(pa.size.v, pb.size.v) > 0.15) return out('medida distinta (' + pb.size.label + ' frente a ' + pa.size.label + ')');
     // 4. Género.
     if (pa.gender && pb.gender && pa.gender !== pb.gender && pa.gender !== 'unisex' && pb.gender !== 'unisex') return out('género distinto (' + pb.gender + ' frente a ' + pa.gender + ')');
     // Cantidad distinta (900 g frente a 450 g): comparable por precio por unidad, si la diferencia no pasa de 4 veces.
@@ -305,9 +333,9 @@
     const one = { kind: 'u', v: 1, label: '1 unidad (sin cantidad en el nombre)' };
     const qa = pa.qty || (pb.qty && pb.qty.kind === 'u' ? one : null), qb = pb.qty || (pa.qty && pa.qty.kind === 'u' ? one : null);
     if (qa && qb && qa.kind === qb.kind) {
-      const r = qa.v / qb.v, maxR = qa.kind === 'u' ? 24 : 4;
+      const r = qa.v / qb.v, maxR = CONT_KINDS.includes(qa.kind) ? 5 : 24;
       if (r > maxR || r < 1 / maxR) return out('cantidad muy distinta (' + qb.label + ' frente a ' + qa.label + ')');
-      if (Math.abs(r - 1) > 0.02) { factor = r; unit = UNIT_TXT[qa.kind]; }
+      if (Math.abs(r - 1) > 0.02) { factor = r; unit = UNIT_TXT[qa.kind] || qa.kind; }
     }
     const sameTyp = a.typ === b.typ;
     const sameMat = a.mat === b.mat;
@@ -339,6 +367,8 @@
   };
   // Rango de precio admitido frente a la mediana de los candidatos: fuera de él, el comparable se descarta (otra gama o error de lectura).
   TP.PRICE_RANGE = [0.4, 2.5];
+  TP.GAMA = 3; // un comparable debe costar entre 1/3 y 3 veces el precio del producto
+  TP.fmtX = (r) => (r >= 1 ? String(Math.round(r * 10) / 10).replace('.', ',') + ' veces' : String(Math.round(10 / r) / 10).replace('.', ',') + ' veces menos que');
   TP.SIM_MIN = 0.7;
   // ÚNICA fuente de comparables: la usan la ficha, el Pricing Advisor, el Overview, Producto vs. producto y el Copiloto.
   // Devuelve los comparables usados (con c.price = precio regular a la cantidad del producto propio) y, en .dropped, los descartados con su motivo.
@@ -356,7 +386,20 @@
       cand.push({ q, s, key, price: q.list * (s.factor || 1), promo: !!q.promoPrice });
     });
     cand.sort((a, b) => b.s.score - a.s.score || a.q.id.localeCompare(b.q.id));
-    const top = cand.slice(0, lim + 3);
+    // Gama de precio: un bolígrafo de $139.000 no se compara con desechables de $1.000 aunque compartan tipo y material.
+    // Solo entran candidatos entre 1/3 y 3 veces el precio del producto (lo que la marca y la gama no capturan los atributos).
+    let pool2 = cand;
+    if (p.list > 1) {
+      const inG = cand.filter((c) => c.price >= p.list / TP.GAMA && c.price <= p.list * TP.GAMA);
+      const outG = cand.filter((c) => !inG.includes(c));
+      if (outG.length) {
+        const mo = median(outG.map((c) => c.price));
+        outG.slice(0, 4).forEach((c) => dropped.push({ ...c, why: 'otra gama de precio (' + TP.fmtX(c.price / p.list) + ' tu precio)' }));
+        if (inG.length < TP.MIN_REF) dropped.gamaMiss = { n: outG.length, med: mo };
+      }
+      pool2 = inG;
+    }
+    const top = pool2.slice(0, lim + 3);
     // referencia: mediana de los candidatos; con menos de 3, el precio del propio producto (si existe) con un rango más amplio
     const ref = top.length >= 3 ? median(top.map((c) => c.price)) : p.list > 1 ? p.list : null;
     const [lo, hi] = top.length >= 3 ? TP.PRICE_RANGE : [1 / 3, 3];
@@ -366,6 +409,7 @@
       else if (used.length < lim) used.push(c);
     });
     used.dropped = dropped.slice(0, 12);
+    used.gamaMiss = dropped.gamaMiss || null;
     return used;
   };
 
@@ -402,7 +446,8 @@
     if (out.compRange) { out.lo = out.compRange[0]; out.hi = out.compRange[1]; out.pos = p.list < out.lo ? 'below' : p.list > out.hi ? 'above' : 'in'; }
     else out.pos = 'na';
     out.side = out.pos;
-    out.bandWhy = out.compRange ? null : out.nComps ? 'tiene ' + out.nComps + ' comparable' + (out.nComps > 1 ? 's' : '') + ' y la banda necesita ' + TP.MIN_BAND : 'ningún producto de la competencia pasó la homologación';
+    out.gamaMiss = comps.gamaMiss || null;
+    out.bandWhy = out.compRange ? null : out.gamaMiss && out.nComps < TP.MIN_REF ? 'no tiene comparables de su gama de precio: los ' + out.gamaMiss.n + ' productos parecidos cuestan alrededor de ' + TP.fmt(out.gamaMiss.med, mk) + ' (' + TP.fmtX(out.gamaMiss.med / p.list) + ' su precio); puede ser otra marca o gama, o estar mal clasificado' : out.nComps ? 'tiene ' + out.nComps + ' comparable' + (out.nComps > 1 ? 's' : '') + ' y la banda necesita ' + TP.MIN_BAND : 'ningún producto de la competencia pasó la homologación';
     // segunda opinión del modelo por atributos (solo si validó)
     if (model && model.ok) { const pr = model.predict(p.lv); out.model = { ...pr, gap: p.list / pr.est - 1, pos: p.list < pr.lo ? 'below' : p.list > pr.hi ? 'above' : 'in' }; }
     if (out.pos === 'below' || out.pos === 'above') {

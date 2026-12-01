@@ -60,7 +60,7 @@ function backlog() {
   const own = P('Tenis urbano blanco', 168000);
   const pool = [150000, 160000, 175000, 182000, 190000, 1200000].map((v, i) => P('Tenis urbano blanco ' + ['A', 'B', 'C', 'D', 'E', 'NB'][i], v, { id: 'c' + i }));
   const comps = TP.comparablesFor(cat5, own, pool, {}, { limit: 5 });
-  t('comparable con precio atípico descartado', !comps.some((c) => c.q.list === 1200000) && comps.dropped.some((x) => x.q.list === 1200000 && /fuera de rango/.test(x.why)));
+  t('comparable con precio atípico descartado', !comps.some((c) => c.q.list === 1200000) && comps.dropped.some((x) => x.q.list === 1200000 && /fuera de rango|otra gama/.test(x.why)));
   // exclusión del usuario: recalcula
   const comps2 = TP.comparablesFor(cat5, own, pool, { [own.id + '>c0']: 'reject' }, { limit: 5 });
   t('comparable excluido por el usuario no se usa', !comps2.some((c) => c.q.id === 'c0') && comps2.dropped.some((x) => x.user));
@@ -89,6 +89,34 @@ function backlog() {
   const packs = TP.comparablesFor(cat5, P('Marcadores Azor x 8 unidades', 26800), [2900, 3100, 3300, 3500, 3700, 3900].map((v, i) => P('Marcador Azor ' + 'abcdef'[i], v, { id: 'm' + i })), {}, { limit: 10 });
   const dP = TP.diagnose(cat5, { ok: false }, P('Marcadores Azor x 8 unidades', 26800), packs, pol, mk);
   t('marcadores x 8 frente a marcadores sueltos: brecha por unidad', packs.length === 6 && Math.abs(dP.compMedian - 3400 * 8) < 1 && Math.abs(dP.gapComp) < 0.02, 'mediana ' + Math.round(dP.compMedian) + ' · brecha ' + TP.pct(dP.gapComp, 1));
+  // Gama de precio (Panamericana, 1/12): bolígrafo Lamy de $139.000 frente a bolígrafos de metal de ~$1.000
+  const lamy = P('Bolígrafo Lamy Logo en acero mate, tinta negra', 139000);
+  const cheapPens = [900, 950, 1000, 1050, 1084, 1100, 1200, 1300, 1700, 1800].map((v, i) => P('Bolígrafo metal ' + i, v, { id: 'b' + i }));
+  const dL = TP.diagnose(cat5, { ok: false }, lamy, TP.comparablesFor(cat5, lamy, cheapPens, {}, { limit: 10 }), pol, mk);
+  t('Lamy sin comparables de su gama: sin banda ni sugerencia, con motivo', dL.nComps === 0 && dL.pos === 'na' && dL.action === 'keep' && /gama de precio/.test(dL.bandWhy), dL.bandWhy);
+  const premPens = [95000, 110000, 120000, 150000, 160000, 180000].map((v, i) => P('Bolígrafo Parker metal ' + i, v, { id: 'p' + i }));
+  const dL2 = TP.diagnose(cat5, { ok: false }, lamy, TP.comparablesFor(cat5, lamy, [...cheapPens, ...premPens], {}, { limit: 10 }), pol, mk);
+  t('Lamy con bolígrafos de su gama: solo esos entran', dL2.nComps === 6 && dL2.comps.every((c) => c.price >= 95000), 'mediana ' + Math.round(dL2.compMedian) + ' · ' + TP.pct(dL2.gapComp));
+  // Ficha de presentación de la IA: reglas generales para cualquier rubro (no listas de palabras por tienda)
+  const F = (forma, extra) => ({ forma, parte: false, cont: null, pack: 1, medida: null, genero: null, ...(extra || {}) });
+  const W = (name, list, pres, extra) => P(name, list, { pres, ...(extra || {}) });
+  t('ficha: lápiz táctil ≠ bolígrafo', TP.similarity(cat5, W('Lápiz táctil plateado', 20000, F('lapiz tactil')), W('Bolígrafo plateado', 20000, F('boligrafo'))).excluded);
+  t('ficha: bolígrafo = bolígrafo de gel', !TP.similarity(cat5, W('Bolígrafo Kilométrico', 1000, F('boligrafo')), W('Bolígrafo gel Pilot', 1200, F('boligrafo de gel'))).excluded);
+  t('ficha: repuesto (parte) ≠ producto', TP.similarity(cat5, W('Mina 0.5', 3000, F('mina', { parte: true })), W('Portaminas 0.5', 3500, F('portamina'))).excluded);
+  t('ficha: funda (accesorio) ≠ celular', TP.similarity(cat5, W('Funda Galaxy A15', 30000, F('celular', { parte: true })), W('Galaxy A15', 700000, F('celular'))).excluded);
+  const sh = TP.similarity(cat5, W('Tenis running Pro', 250000, F('tenis', { genero: 'hombre' })), W('Tenis running Pro W', 250000, F('tenis', { genero: 'mujer' })));
+  t('ficha: calzado hombre ≠ mujer', sh.excluded);
+  t('ficha: camiseta talla M ≠ talla L', TP.similarity(cat5, W('Camiseta básica', 40000, F('camiseta', { medida: 'M' })), W('Camiseta básica', 40000, F('camiseta', { medida: 'L' }))).excluded);
+  t('ficha: talla M = talla m', !TP.similarity(cat5, W('Camiseta básica', 40000, F('camiseta', { medida: 'M' })), W('Camiseta algodón', 42000, F('camiseta', { medida: 'talla m' }))).excluded);
+  const pt = TP.similarity(cat5, W('Pintura blanca 1 galón', 90000, F('pintura', { cont: { v: 3.785, u: 'l' } })), W('Pintura blanca cuarto', 30000, F('pintura', { cont: { v: 946, u: 'ml' } })));
+  t('ficha: pintura 1 galón frente a 1/4 galón → precio por 100 ml (factor 4)', !pt.excluded && Math.abs(pt.factor - 4) < 0.01, 'factor ' + pt.factor.toFixed(2));
+  t('ficha: crema 50 ml ≠ crema 50 g (líquido frente a sólido)', TP.similarity(cat5, W('Crema facial', 50000, F('crema facial', { cont: { v: 50, u: 'ml' } })), W('Crema facial', 50000, F('crema facial', { cont: { v: 50, u: 'g' } }))).excluded);
+  const pk = TP.similarity(cat5, W('Cuaderno x 5', 25000, F('cuaderno', { pack: 5, cont: { v: 100, u: 'hojas' } })), W('Cuaderno', 6000, F('cuaderno', { cont: { v: 100, u: 'hojas' } })));
+  t('ficha: 5 cuadernos de 100 hojas frente a 1 → factor 5', !pk.excluded && pk.factor === 5);
+  const pk2 = TP.similarity(cat5, W('Pañales etapa 3 x 50', 60000, F('panal', { pack: 50 })), W('Pañales etapa 3 x 30', 40000, F('panal', { pack: 30 })));
+  t('ficha: pañales x 50 frente a x 30 → precio por unidad', !pk2.excluded && Math.abs(pk2.factor - 50 / 30) < 1e-9);
+  t('ficha: colchón queen ≠ colchón 100x190', TP.similarity(cat5, W('Colchón Nube', 900000, F('colchon', { medida: 'queen' })), W('Colchón Brisa', 500000, F('colchon', { medida: '100x190' }))).excluded);
+  t('sinónimos unificados por el mapa de formas: misma forma', TP.sameForma('zapatilla deportiva', 'zapatilla deportiva') && !TP.sameForma('tenis', 'sandalia'));
   // A) La banda de mercado sale de los comparables, con o sin modelo
   const six = Object.assign([100, 110, 120, 130, 140, 150].map((v, k) => ({ q: P('k' + k, v * 1000), s: { score: 0.9 }, price: v * 1000 })), { dropped: [] });
   const cheap = P('Mío barato', 90000);

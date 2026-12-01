@@ -41,6 +41,39 @@ Ahora:
 - Funciona igual en el Overview, el Pricing Advisor, Producto vs. producto, el simulador de lanzamiento y el Copiloto.
 - **Pruebas:** `math.js` (banda sin modelo, modelo que no coincide, 4 comparables sin banda); `quick.js` (Copiloto = ficha, mediana a mano); `ux.js` (pantallas con el modelo forzado a abstenerse: los 40 productos tienen banda).
 
+## Homologación general para cualquier tienda (ficha de presentación)
+
+La comparación ya no depende de listas de palabras por rubro. Al clasificar cada producto, la IA llena una **ficha de presentación** con los mismos campos para cualquier tienda (`I.classifyBatch` → `cls.pres`):
+
+| Campo | Qué es | Regla de comparación (`TP.similarity`) |
+|---|---|---|
+| `forma` | Qué es el producto («bolígrafo», «lápiz táctil», «proteína en polvo», «colchón», «tenis») | Formas distintas no se comparan. Si una forma contiene a la otra, sí se comparan («bolígrafo» y «bolígrafo de gel»). Los sinónimos se unifican por cuenta en un paso aparte (`I.canonForms` → `ws/formas`). |
+| `parte` | Repuesto, recarga, accesorio, funda o pieza | Una parte nunca se compara con el producto completo. |
+| `cont` | Contenido de una unidad (ml, l, g, kg, mg, cm, m, hojas, tabletas, cápsulas, porciones) | Líquido, sólido y longitud no se mezclan. Misma familia: precio por 100 ml, 100 g o metro, con hasta 5 veces de diferencia. |
+| `pack` | Unidades por empaque | Precio por unidad, con hasta 24 veces de diferencia. Si un producto no trae cantidad, se toma como 1 unidad. |
+| `medida` | Talla o medida que cambia el producto | Debe coincidir: numérica con 15 % de tolerancia (140x190, queen, 1,40 m) y texto igual (M, 42). |
+| `genero` | Hombre, mujer, niño o unisex | Debe coincidir (unisex coincide con todos). |
+| `marca` | Marca | Se guarda para revisión; la gama se controla por precio. |
+
+Además, para cualquier tienda:
+
+- **Gama de precio:** un comparable debe costar entre 1/3 y 3 veces el precio del producto (`TP.GAMA`). Si ninguno cumple, el producto queda sin banda y la ficha explica que no hay comparables de su gama. Ejemplo: un bolígrafo Lamy de $139.000 frente a bolígrafos de $1.000.
+- **Respaldo por nombre:** los productos clasificados antes de la ficha usan reglas leídas del nombre (medidas, ml y g, «x 6 unidades», repuestos). El botón «Completar fichas de presentación» (administración de Tita, trabajo `present`) completa la ficha de un análisis ya hecho sin volver a leer las tiendas.
+- La ficha del Pricing Advisor muestra la presentación de cada producto e indica si salió de la ficha o del nombre.
+- **Pruebas** (`math.js`, con fichas de varios rubros):
+  - lápiz táctil frente a bolígrafo;
+  - mina frente a portaminas;
+  - funda frente a celular;
+  - calzado de hombre frente a mujer;
+  - talla M frente a L;
+  - pintura de 1 galón frente a un cuarto;
+  - crema en ml frente a crema en g;
+  - cuadernos x 5 frente a x 1;
+  - pañales x 50 frente a x 30;
+  - colchón Queen frente a 100x190.
+
+  `quick.js`: las fichas llegan a la pantalla y los sinónimos se unifican. `e2e.js`: el trabajo `present` completa fichas faltantes.
+
 ## Lo que queda abierto
 
 - **Decisión sobre el modelo por atributos (antes del 15/12).** Con A, el producto ya funciona como la segunda opción del backlog: la recomendación es la posición frente a comparables homologados y el modelo es una segunda opinión solo si valida. Queda para el Dev Lead aprobarlo y fechar el replanteamiento del modelo (después del 31/01).
